@@ -21,11 +21,13 @@ namespace Lingo.Services
             Timeout = TimeSpan.FromSeconds(6)
         };
 
-        private static readonly string YandexSessionId = Guid.NewGuid().ToString("N");
         private readonly OfflineDictionaryService _offlineService = new();
 
         private static readonly Dictionary<string, string> LangCodeMap = new(StringComparer.OrdinalIgnoreCase)
         {
+            { "Автоопределение", "auto" },
+            { "Авто", "auto" },
+            { "Auto", "auto" },
             { "English", "en" },
             { "Russian", "ru" },
             { "Russian (Русский)", "ru" },
@@ -155,13 +157,17 @@ namespace Lingo.Services
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return new TranslationResult();
             }
             catch { }
 
-            // 3. Network / API failed: seamless fallback to Offline Dictionary
+            // Guard: If operation was canceled during debounce or user action, NEVER touch offline database!
+            if (cancellationToken.IsCancellationRequested)
+                return new TranslationResult();
+
+            // 3. Network / API failed or timed out: seamless fallback to Offline Dictionary
             string fallbackTr = _offlineService.Translate(text, srcCode, tgtCode);
             return new TranslationResult
             {
@@ -173,39 +179,62 @@ namespace Lingo.Services
 
         public async Task<string> TranslateViaGoogleAsync(string text, string srcCode, string tgtCode, CancellationToken ct = default)
         {
+            if (ct.IsCancellationRequested)
+                throw new OperationCanceledException(ct);
+
             try
             {
-                string gSrc = srcCode == "zh" ? "zh-CN" : srcCode;
+                string gSrc = srcCode == "zh" ? "zh-CN" : (srcCode == "auto" ? "auto" : srcCode);
                 string gTgt = tgtCode == "zh" ? "zh-CN" : tgtCode;
 
-                string url = $"https://translate.googleapis.com/translate_a/single?client=gtx&sl={gSrc}&tl={gTgt}&dt=t&q={Uri.EscapeDataString(text)}";
-
-                using var response = await HttpClient.GetAsync(url, ct);
-                if (!response.IsSuccessStatusCode)
-                    return string.Empty;
-
-                string json = await response.Content.ReadAsStringAsync(ct);
-                using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement;
-
-                if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0)
+                HttpResponseMessage response;
+                if (text.Length > 1000)
                 {
-                    var sentences = root[0];
-                    if (sentences.ValueKind == JsonValueKind.Array)
+                    string postUrl = $"https://translate.googleapis.com/translate_a/single?client=gtx&sl={gSrc}&tl={gTgt}&dt=t";
+                    using var content = new FormUrlEncodedContent(new[]
                     {
-                        var sb = new System.Text.StringBuilder();
-                        foreach (var item in sentences.EnumerateArray())
+                        new KeyValuePair<string, string>("q", text)
+                    });
+                    response = await HttpClient.PostAsync(postUrl, content, ct);
+                }
+                else
+                {
+                    string url = $"https://translate.googleapis.com/translate_a/single?client=gtx&sl={gSrc}&tl={gTgt}&dt=t&q={Uri.EscapeDataString(text)}";
+                    response = await HttpClient.GetAsync(url, ct);
+                }
+
+                using (response)
+                {
+                    if (!response.IsSuccessStatusCode)
+                        return string.Empty;
+
+                    string json = await response.Content.ReadAsStringAsync(ct);
+                    using var doc = JsonDocument.Parse(json);
+                    var root = doc.RootElement;
+
+                    if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0)
+                    {
+                        var sentences = root[0];
+                        if (sentences.ValueKind == JsonValueKind.Array)
                         {
-                            if (item.ValueKind == JsonValueKind.Array && item.GetArrayLength() > 0)
+                            var sb = new System.Text.StringBuilder();
+                            foreach (var item in sentences.EnumerateArray())
                             {
-                                var seg = item[0].GetString();
-                                if (!string.IsNullOrEmpty(seg))
-                                    sb.Append(seg);
+                                if (item.ValueKind == JsonValueKind.Array && item.GetArrayLength() > 0)
+                                {
+                                    var seg = item[0].GetString();
+                                    if (!string.IsNullOrEmpty(seg))
+                                        sb.Append(seg);
+                                }
                             }
+                            return sb.ToString();
                         }
-                        return sb.ToString();
                     }
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch { }
 
@@ -214,17 +243,29 @@ namespace Lingo.Services
 
         public async Task<string> TranslateViaYandexAsync(string text, string srcCode, string tgtCode, CancellationToken ct = default)
         {
+            if (ct.IsCancellationRequested)
+                throw new OperationCanceledException(ct);
+
             try
             {
-                string url = $"https://translate.yandex.net/api/v1/tr.json/translate?id={YandexSessionId}-0-0&srv=android";
+                // Smart language formatting: if source is auto, Yandex API requires only the target code
+                string langParam = (string.IsNullOrWhiteSpace(srcCode) || srcCode.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                    ? tgtCode
+                    : $"{srcCode}-{tgtCode}";
 
-                var formContent = new FormUrlEncodedContent(new[]
+                string sid = Guid.NewGuid().ToString("N");
+                string url = $"https://translate.yandex.net/api/v1/tr.json/translate?id={sid}-0-0&srv=android";
+
+                using var request = new HttpRequestMessage(HttpMethod.Post, url);
+                request.Headers.TryAddWithoutValidation("User-Agent", "ru.yandex.translate/24.3.1 (Google Pixel 7; Android 14)");
+
+                request.Content = new FormUrlEncodedContent(new[]
                 {
                     new KeyValuePair<string, string>("text", text),
-                    new KeyValuePair<string, string>("lang", $"{srcCode}-{tgtCode}")
+                    new KeyValuePair<string, string>("lang", langParam)
                 });
 
-                using var response = await HttpClient.PostAsync(url, formContent, ct);
+                using var response = await HttpClient.SendAsync(request, ct);
                 if (!response.IsSuccessStatusCode)
                     return string.Empty;
 
@@ -247,6 +288,10 @@ namespace Lingo.Services
                     }
                     return sb.ToString();
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch { }
 

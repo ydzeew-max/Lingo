@@ -140,28 +140,28 @@ namespace Lingo
                 {
                     try
                     {
-                        int physLeft = System.Windows.Forms.SystemInformation.VirtualScreen.Left;
-                        int physTop = System.Windows.Forms.SystemInformation.VirtualScreen.Top;
+                        double minX = Math.Min(_startPoint.X, currentPoint.X);
+                        double minY = Math.Min(_startPoint.Y, currentPoint.Y);
+                        double maxX = Math.Max(_startPoint.X, currentPoint.X);
+                        double maxY = Math.Max(_startPoint.Y, currentPoint.Y);
 
-                        var startScreen = PointToScreen(_startPoint);
-                        var endScreen = PointToScreen(currentPoint);
+                        double scaleX = (double)_fullScreenCapture.Width / Math.Max(1, ActualWidth);
+                        double scaleY = (double)_fullScreenCapture.Height / Math.Max(1, ActualHeight);
 
-                        int pLeft = (int)Math.Round(Math.Min(startScreen.X, endScreen.X));
-                        int pTop = (int)Math.Round(Math.Min(startScreen.Y, endScreen.Y));
-                        int pRight = (int)Math.Round(Math.Max(startScreen.X, endScreen.X));
-                        int pBottom = (int)Math.Round(Math.Max(startScreen.Y, endScreen.Y));
+                        int cropX = (int)Math.Round(minX * scaleX);
+                        int cropY = (int)Math.Round(minY * scaleY);
+                        int cropW = (int)Math.Round((maxX - minX) * scaleX);
+                        int cropH = (int)Math.Round((maxY - minY) * scaleY);
 
-                        int cropX = Math.Max(0, pLeft - physLeft);
-                        int cropY = Math.Max(0, pTop - physTop);
-                        int cropW = Math.Max(0, pRight - pLeft);
-                        int cropH = Math.Max(0, pBottom - pTop);
-
-                        cropW = Math.Min(_fullScreenCapture.Width - cropX, cropW);
-                        cropH = Math.Min(_fullScreenCapture.Height - cropY, cropH);
+                        cropX = Math.Clamp(cropX, 0, _fullScreenCapture.Width);
+                        cropY = Math.Clamp(cropY, 0, _fullScreenCapture.Height);
+                        cropW = Math.Clamp(cropW, 0, _fullScreenCapture.Width - cropX);
+                        cropH = Math.Clamp(cropH, 0, _fullScreenCapture.Height - cropY);
 
                         if (cropW > 6 && cropH > 6)
                         {
-                            CapturedBitmap = _fullScreenCapture.Clone(new Rectangle(cropX, cropY, cropW, cropH), _fullScreenCapture.PixelFormat);
+                            using var cropped = _fullScreenCapture.Clone(new Rectangle(cropX, cropY, cropW, cropH), _fullScreenCapture.PixelFormat);
+                            CapturedBitmap = Services.ImageHelper.CloneBitmapDetached(cropped);
                             DialogResult = true;
                         }
                     }

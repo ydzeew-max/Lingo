@@ -4,10 +4,15 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 
+using System.Runtime.InteropServices;
+
 namespace Lingo.Services
 {
     public static class AppIconHelper
     {
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
         public static Icon CreateAppIcon()
         {
             try
@@ -45,11 +50,19 @@ namespace Lingo.Services
                 }
 
                 IntPtr hIcon = bitmap.GetHicon();
-                return Icon.FromHandle(hIcon);
+                try
+                {
+                    using var tempIcon = Icon.FromHandle(hIcon);
+                    return (Icon)tempIcon.Clone();
+                }
+                finally
+                {
+                    DestroyIcon(hIcon);
+                }
             }
             catch
             {
-                return SystemIcons.Application;
+                return (Icon)SystemIcons.Application.Clone();
             }
         }
     }

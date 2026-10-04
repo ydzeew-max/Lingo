@@ -220,6 +220,9 @@ namespace Lingo
 
         private void MainWindow_Unloaded(object sender, RoutedEventArgs e)
         {
+            _cts?.Cancel();
+            _cts?.Dispose();
+            _cts = null;
             _voiceInput.Dispose();
             _tts.Dispose();
             _hotkeyService?.Dispose();
@@ -327,6 +330,7 @@ namespace Lingo
             }
 
             _cts?.Cancel();
+            _cts?.Dispose();
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
 
@@ -497,9 +501,11 @@ namespace Lingo
 
                 if (dialog.ShowDialog(this) == true)
                 {
-                    using var fs = new System.IO.FileStream(dialog.FileName, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite);
-                    using var bmp = new System.Drawing.Bitmap(fs);
-                    OpenImageTranslateWindow(bmp);
+                    var bmp = ImageHelper.LoadBitmapSafely(dialog.FileName);
+                    if (bmp != null)
+                    {
+                        OpenImageTranslateWindow(bmp);
+                    }
                 }
             }
             catch (Exception ex)
@@ -530,10 +536,12 @@ namespace Lingo
                         string ext = System.IO.Path.GetExtension(file).ToLowerInvariant();
                         if (ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".tiff")
                         {
-                            using var fs = new System.IO.FileStream(file, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite);
-                            using var bmp = new System.Drawing.Bitmap(fs);
-                            OpenImageTranslateWindow(bmp);
-                            e.Handled = true;
+                            var bmp = ImageHelper.LoadBitmapSafely(file);
+                            if (bmp != null)
+                            {
+                                OpenImageTranslateWindow(bmp);
+                                e.Handled = true;
+                            }
                         }
                     }
                 }
@@ -565,9 +573,10 @@ namespace Lingo
                     using var img = System.Windows.Forms.Clipboard.GetImage();
                     if (img != null)
                     {
-                        using var bmp = new System.Drawing.Bitmap(img);
-                        OpenImageTranslateWindow(bmp);
-                        await ProcessBitmapForOcrAsync(bmp);
+                        using var rawBmp = new System.Drawing.Bitmap(img);
+                        var detached = ImageHelper.CloneBitmapDetached(rawBmp);
+                        OpenImageTranslateWindow(detached);
+                        await ProcessBitmapForOcrAsync(detached);
                     }
                 }
             }

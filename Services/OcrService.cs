@@ -30,13 +30,22 @@ namespace Lingo.Services
         public int LineCount { get; set; } = 1;
     }
 
-    public class OcrVisualResult
+    public class OcrVisualResult : IDisposable
     {
         public List<OcrTextBlock> Blocks { get; set; } = new();
         public Bitmap OriginalBitmap { get; set; } = null!;
         public string FullText { get; set; } = string.Empty;
         public string DetectedLanguage { get; set; } = "Русский";
         public string DetectedLanguageCode { get; set; } = "ru";
+
+        public void Dispose()
+        {
+            try
+            {
+                OriginalBitmap?.Dispose();
+            }
+            catch { }
+        }
     }
 
     public class OcrService
@@ -376,13 +385,17 @@ namespace Lingo.Services
 
         private async Task<(OcrResult? result, string langName, string langCode)> SmartAutoDetectAndRecognizeAsync(Bitmap bitmap, string? preferredLang)
         {
+            using var softwareBitmap = await ConvertBitmapToSoftwareBitmapAsync(bitmap);
+            if (softwareBitmap == null)
+                return (null, "Русский", "ru");
+
             // If user explicitly specified a language other than Auto, prioritize it directly!
             if (!string.IsNullOrWhiteSpace(preferredLang) && 
                 !preferredLang.StartsWith("Авто", StringComparison.OrdinalIgnoreCase) && 
                 !preferredLang.Equals("auto", StringComparison.OrdinalIgnoreCase))
             {
                 string prefTag = MapToLanguageTag(preferredLang);
-                var directOcr = await RunOcrInternalAsync(bitmap, prefTag);
+                var directOcr = await RunOcrOnSoftwareBitmapAsync(softwareBitmap, prefTag);
                 if (directOcr != null && directOcr.Lines != null && directOcr.Lines.Count > 0)
                 {
                     string code = prefTag.Split('-')[0];
@@ -409,7 +422,7 @@ namespace Lingo.Services
             {
                 try
                 {
-                    var ocr = await RunOcrInternalAsync(bitmap, cand.tag);
+                    var ocr = await RunOcrOnSoftwareBitmapAsync(softwareBitmap, cand.tag);
                     if (ocr != null && ocr.Lines != null && ocr.Lines.Count > 0)
                     {
                         string allText = string.Join(" ", ocr.Lines.Select(l => l.Text ?? ""));
@@ -435,7 +448,7 @@ namespace Lingo.Services
 
             if (bestResult == null)
             {
-                var profileOcr = await RunOcrInternalAsync(bitmap, null);
+                var profileOcr = await RunOcrOnSoftwareBitmapAsync(softwareBitmap, null);
                 if (profileOcr != null && profileOcr.Lines != null && profileOcr.Lines.Count > 0)
                 {
                     bestResult = profileOcr;
@@ -517,7 +530,7 @@ namespace Lingo.Services
 
         public async Task<string> RecognizeBitmapAsync(Bitmap bitmap, string? sourceLang = null)
         {
-            var visual = await RecognizeVisualBlocksAsync(bitmap, sourceLang);
+            using var visual = await RecognizeVisualBlocksAsync(bitmap, sourceLang);
             return visual.FullText;
         }
 
@@ -538,7 +551,7 @@ namespace Lingo.Services
             }
         }
 
-        private static async Task<OcrResult?> RunOcrInternalAsync(Bitmap bitmap, string? sourceLang)
+        private static async Task<SoftwareBitmap?> ConvertBitmapToSoftwareBitmapAsync(Bitmap bitmap)
         {
             try
             {
@@ -548,8 +561,18 @@ namespace Lingo.Services
 
                 using var randomAccessStream = ms.AsRandomAccessStream();
                 var decoder = await BitmapDecoder.CreateAsync(randomAccessStream);
-                var softwareBitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+                return await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
+        private static async Task<OcrResult?> RunOcrOnSoftwareBitmapAsync(SoftwareBitmap softwareBitmap, string? sourceLang)
+        {
+            try
+            {
                 var engine = GetOcrEngine(sourceLang);
                 if (engine == null)
                     return null;
@@ -560,6 +583,13 @@ namespace Lingo.Services
             {
                 return null;
             }
+        }
+
+        private static async Task<OcrResult?> RunOcrInternalAsync(Bitmap bitmap, string? sourceLang)
+        {
+            using var softwareBitmap = await ConvertBitmapToSoftwareBitmapAsync(bitmap);
+            if (softwareBitmap == null) return null;
+            return await RunOcrOnSoftwareBitmapAsync(softwareBitmap, sourceLang);
         }
 
         private static Bitmap InvertBitmap(Bitmap original)

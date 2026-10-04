@@ -94,7 +94,7 @@ namespace Lingo
         public ImageTranslateWindow(Bitmap bitmap)
         {
             InitializeComponent();
-            _currentBitmap = (Bitmap)bitmap.Clone();
+            _currentBitmap = ImageHelper.CloneBitmapDetached(bitmap);
 
             _tts.SpeechStarted += Tts_SpeechStarted;
             _tts.SpeechFinished += Tts_SpeechFinished;
@@ -165,18 +165,22 @@ namespace Lingo
                         string ext = Path.GetExtension(file).ToLowerInvariant();
                         if (ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".tiff")
                         {
-                            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                            using var loadedBmp = new Bitmap(fs);
+                            var loadedBmp = ImageHelper.LoadBitmapSafely(file);
+                            if (loadedBmp != null)
+                            {
+                                _tts.Stop();
+                                _cts?.Cancel();
+                                _cts?.Dispose();
 
-                            _tts.Stop();
-                            _cts?.Cancel();
+                                _currentBitmap?.Dispose();
+                                _visualResult?.Dispose();
+                                _visualResult = null;
+                                _currentBitmap = loadedBmp;
 
-                            _currentBitmap.Dispose();
-                            _currentBitmap = (Bitmap)loadedBmp.Clone();
-
-                            DisplayImage(_currentBitmap);
-                            StartRecognitionAndTranslation();
-                            e.Handled = true;
+                                DisplayImage(_currentBitmap);
+                                StartRecognitionAndTranslation();
+                                e.Handled = true;
+                            }
                         }
                     }
                 }
@@ -278,8 +282,13 @@ namespace Lingo
         private void Window_Closed(object? sender, EventArgs e)
         {
             _cts?.Cancel();
+            _cts?.Dispose();
+            _cts = null;
             _tts.Dispose();
-            _currentBitmap.Dispose();
+            _visualResult?.Dispose();
+            _visualResult = null;
+            _currentBitmap?.Dispose();
+            MemoryOptimizer.TrimMemory();
         }
 
         private void DisplayImage(Bitmap bmp)
@@ -356,6 +365,7 @@ namespace Lingo
 
             _tts.Stop();
             _cts?.Cancel();
+            _cts?.Dispose();
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
 
@@ -373,8 +383,13 @@ namespace Lingo
                     return await _ocrService.RecognizeVisualBlocksAsync(_currentBitmap, selectedSource);
                 }, token);
 
-                if (token.IsCancellationRequested) return;
+                if (token.IsCancellationRequested)
+                {
+                    visualResult?.Dispose();
+                    return;
+                }
 
+                _visualResult?.Dispose();
                 _visualResult = visualResult;
 
                 // Smart language adaptation

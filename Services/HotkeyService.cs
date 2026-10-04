@@ -27,6 +27,7 @@ namespace Lingo.Services
 
         public void Register(IntPtr windowHandle, uint modifiers = MOD_CONTROL | MOD_ALT, uint key = 0x54) // 0x54 = 'T'
         {
+            _source?.RemoveHook(HwndHook);
             _windowHandle = windowHandle;
             _source = HwndSource.FromHwnd(_windowHandle);
             _source?.AddHook(HwndHook);

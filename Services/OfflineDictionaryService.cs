@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -9,9 +10,11 @@ namespace Lingo.Services
 {
     public class OfflineDictionaryService
     {
-        private static readonly Dictionary<string, Dictionary<string, string>> CachedDictionaries = new(StringComparer.OrdinalIgnoreCase);
-        private static readonly Dictionary<string, Dictionary<(char, int), List<string>>> CachedBuckets = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, Dictionary<string, string>> CachedDictionaries = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, Dictionary<(char, int), List<string>>> CachedBuckets = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly List<string> LruKeys = new();
         private static readonly object LockObj = new();
+        private const int MaxCachedDictionaries = 2;
 
         // Keyboard layout mappings for QWERTY <-> ЙЦУКЕН (Russian/Ukrainian/English typos)
         private static readonly Dictionary<char, char> EnToRuLayout = new();
@@ -34,6 +37,32 @@ namespace Lingo.Services
             // Pure lazy loading: individual dictionaries are loaded on-demand
         }
 
+        public static void ClearCache()
+        {
+            lock (LockObj)
+            {
+                CachedDictionaries.Clear();
+                CachedBuckets.Clear();
+                LruKeys.Clear();
+            }
+        }
+
+        private static void TouchLru(string key)
+        {
+            lock (LockObj)
+            {
+                LruKeys.Remove(key);
+                LruKeys.Add(key);
+                while (LruKeys.Count > MaxCachedDictionaries)
+                {
+                    string evict = LruKeys[0];
+                    LruKeys.RemoveAt(0);
+                    CachedDictionaries.TryRemove(evict, out _);
+                    CachedBuckets.TryRemove(evict, out _);
+                }
+            }
+        }
+
         private static List<string> GetDictionaryDirectories()
         {
             var list = new List<string>();
@@ -47,11 +76,6 @@ namespace Lingo.Services
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             if (Directory.Exists(baseDir) && !list.Contains(baseDir))
                 list.Add(baseDir);
-
-            // 3. Current working directory / Dictionaries
-            string currentDir = Path.Combine(Directory.GetCurrentDirectory(), "Dictionaries");
-            if (Directory.Exists(currentDir) && !list.Contains(currentDir))
-                list.Add(currentDir);
 
             return list;
         }
@@ -79,23 +103,13 @@ namespace Lingo.Services
                     using var stream = asm.GetManifestResourceStream(matchedName);
                     if (stream != null)
                     {
-                        using var reader = new StreamReader(stream, Encoding.UTF8);
-                        string json = reader.ReadToEnd();
-                        var loaded = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+                        var loaded = JsonSerializer.Deserialize<Dictionary<string, string>>(stream);
                         if (loaded != null)
                         {
-                            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                            foreach (var kvp in loaded)
-                            {
-                                string k = kvp.Key.Trim();
-                                string v = kvp.Value.Trim();
-                                if (!string.IsNullOrEmpty(k) && !string.IsNullOrEmpty(v))
-                                {
-                                    dict[k] = v;
-                                }
-                            }
+                            var dict = new Dictionary<string, string>(loaded, StringComparer.OrdinalIgnoreCase);
                             CachedDictionaries[pairKey] = dict;
                             BuildBucketsForDict(pairKey, dict);
+                            TouchLru(pairKey);
                         }
                     }
                 }
@@ -107,27 +121,14 @@ namespace Lingo.Services
         {
             try
             {
-                string json = File.ReadAllText(filePath, Encoding.UTF8);
-                var loaded = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+                using var stream = File.OpenRead(filePath);
+                var loaded = JsonSerializer.Deserialize<Dictionary<string, string>>(stream);
                 if (loaded != null)
                 {
-                    if (!CachedDictionaries.TryGetValue(pairKey, out var existing))
-                    {
-                        existing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                        CachedDictionaries[pairKey] = existing;
-                    }
-
-                    foreach (var kvp in loaded)
-                    {
-                        string k = kvp.Key.Trim();
-                        string v = kvp.Value.Trim();
-                        if (!string.IsNullOrEmpty(k) && !string.IsNullOrEmpty(v))
-                        {
-                            existing[k] = v;
-                        }
-                    }
-
-                    BuildBucketsForDict(pairKey, existing);
+                    var dict = new Dictionary<string, string>(loaded, StringComparer.OrdinalIgnoreCase);
+                    CachedDictionaries[pairKey] = dict;
+                    BuildBucketsForDict(pairKey, dict);
+                    TouchLru(pairKey);
                 }
             }
             catch { }
@@ -438,23 +439,23 @@ namespace Lingo.Services
             return stringBuilder.ToString().Normalize(NormalizationForm.FormC);
         }
 
+        private static readonly string[] StemEndings = {
+            // English
+            "ing", "ed", "es", "ly", "er", "est", "s",
+            // Russian / Ukrainian
+            "ами", "ями", "ов", "ев", "ом", "ем", "ой", "ей", "ам", "ям", "ах", "ях",
+            "ешь", "ете", "ем", "ут", "ют", "ат", "ят", "ить", "еть", "ать", "ять",
+            "ал", "ила", "или", "ала", "ела", "ели", "ся", "сь",
+            "ы", "и", "а", "я", "у", "ю", "е", "о", "ого", "его", "ому", "ему", "ых", "их", "ую", "юю",
+            // German
+            "ungen", "ung", "lich", "keit", "heit", "isch", "end", "en", "er", "es", "te",
+            // French / Spanish / Italian / Portuguese
+            "ment", "ando", "endo", "ción", "tion", "mente", "ados", "adas", "ades", "ant"
+        };
+
         private string? TryStemmedMatch(string word, Dictionary<string, string> dict)
         {
-            string[] endings = {
-                // English
-                "ing", "ed", "es", "ly", "er", "est", "s",
-                // Russian / Ukrainian
-                "ами", "ями", "ов", "ев", "ом", "ем", "ой", "ей", "ам", "ям", "ах", "ях",
-                "ешь", "ете", "ем", "ут", "ют", "ат", "ят", "ить", "еть", "ать", "ять",
-                "ал", "ила", "или", "ала", "ела", "ели", "ся", "сь",
-                "ы", "и", "а", "я", "у", "ю", "е", "о", "ого", "его", "ому", "ему", "ых", "их", "ую", "юю",
-                // German
-                "ungen", "ung", "lich", "keit", "heit", "isch", "end", "en", "er", "es", "te",
-                // French / Spanish / Italian / Portuguese
-                "ment", "ando", "endo", "ción", "tion", "mente", "ados", "adas", "ades", "ant"
-            };
-
-            foreach (var end in endings)
+            foreach (var end in StemEndings)
             {
                 if (word.EndsWith(end, StringComparison.OrdinalIgnoreCase) && word.Length - end.Length >= 3)
                 {
@@ -524,17 +525,20 @@ namespace Lingo.Services
             return bestMatch;
         }
 
-        public static int CalculateDamerauLevenshtein(string s, string t)
+        public static int CalculateDamerauLevenshtein(ReadOnlySpan<char> s, ReadOnlySpan<char> t)
         {
-            if (string.IsNullOrEmpty(s)) return string.IsNullOrEmpty(t) ? 0 : t.Length;
-            if (string.IsNullOrEmpty(t)) return s.Length;
+            if (s.IsEmpty) return t.Length;
+            if (t.IsEmpty) return s.Length;
 
             int n = s.Length;
             int m = t.Length;
-            int[,] d = new int[n + 1, m + 1];
+            int stride = m + 1;
+            int totalCells = (n + 1) * stride;
 
-            for (int i = 0; i <= n; i++) d[i, 0] = i;
-            for (int j = 0; j <= m; j++) d[0, j] = j;
+            Span<int> d = totalCells <= 1024 ? stackalloc int[totalCells] : new int[totalCells];
+
+            for (int i = 0; i <= n; i++) d[i * stride] = i;
+            for (int j = 0; j <= m; j++) d[j] = j;
 
             for (int i = 1; i <= n; i++)
             {
@@ -542,20 +546,25 @@ namespace Lingo.Services
                 {
                     int cost = (t[j - 1] == s[i - 1]) ? 0 : 1;
 
-                    d[i, j] = Math.Min(
-                        Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1),
-                        d[i - 1, j - 1] + cost
+                    int val = Math.Min(
+                        Math.Min(d[(i - 1) * stride + j] + 1, d[i * stride + (j - 1)] + 1),
+                        d[(i - 1) * stride + (j - 1)] + cost
                     );
 
                     if (i > 1 && j > 1 && s[i - 1] == t[j - 2] && s[i - 2] == t[j - 1])
                     {
-                        d[i, j] = Math.Min(d[i, j], d[i - 2, j - 2] + cost);
+                        val = Math.Min(val, d[(i - 2) * stride + (j - 2)] + cost);
                     }
+
+                    d[i * stride + j] = val;
                 }
             }
 
-            return d[n, m];
+            return d[n * stride + m];
         }
+
+        public static int CalculateDamerauLevenshtein(string s, string t) =>
+            CalculateDamerauLevenshtein(s.AsSpan(), t.AsSpan());
 
         private static string MatchCasing(string original, string translation)
         {
@@ -592,7 +601,10 @@ namespace Lingo.Services
         {
             string pairKey = $"{src}_{tgt}".ToLowerInvariant();
             if (CachedDictionaries.TryGetValue(pairKey, out var cached))
+            {
+                TouchLru(pairKey);
                 return cached;
+            }
 
             lock (LockObj)
             {

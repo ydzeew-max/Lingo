@@ -25,9 +25,9 @@ namespace Lingo
         public void ShowAtCursor(System.Drawing.Point cursor)
         {
             var screen = Screen.FromPoint(cursor);
-            var source = PresentationSource.FromVisual(this);
-            double dpiX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double dpiY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+            var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+            double dpiX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+            double dpiY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
 
             double menuWidth = Width > 0 ? Width : 190;
             double menuHeight = 155;

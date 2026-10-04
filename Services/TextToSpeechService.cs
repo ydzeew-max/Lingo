@@ -9,14 +9,14 @@ namespace Lingo.Services
 {
     public class TextToSpeechService : IDisposable
     {
-        private readonly SpeechSynthesizer _synthesizer;
+        private SpeechSynthesizer? _synthesizer;
         private string? _currentSpeakingTag;
         private bool _disposed;
 
         public event EventHandler<string?>? SpeechStarted;
         public event EventHandler<string?>? SpeechFinished;
 
-        public bool IsSpeaking => _synthesizer.State == SynthesizerState.Speaking;
+        public bool IsSpeaking => _synthesizer != null && _synthesizer.State == SynthesizerState.Speaking;
         public string? CurrentSpeakingTag => _currentSpeakingTag;
 
         private static readonly Dictionary<string, string> LangToCultureMap = new(StringComparer.OrdinalIgnoreCase)
@@ -66,16 +66,29 @@ namespace Lingo.Services
 
         public TextToSpeechService()
         {
-            _synthesizer = new SpeechSynthesizer();
-            _synthesizer.Rate = 0; // Normal natural rate
-            _synthesizer.Volume = 100;
+            // Pure lazy loading: SpeechSynthesizer is only initialized when user actually requests speech
+        }
 
-            _synthesizer.SpeakCompleted += (s, e) =>
+        private SpeechSynthesizer GetSynthesizer()
+        {
+            if (_synthesizer == null)
             {
-                string? prevTag = _currentSpeakingTag;
-                _currentSpeakingTag = null;
-                SpeechFinished?.Invoke(this, prevTag);
-            };
+                _synthesizer = new SpeechSynthesizer();
+                _synthesizer.Rate = 0; // Normal natural rate
+                _synthesizer.Volume = 100;
+
+                _synthesizer.SpeakCompleted += (s, e) =>
+                {
+                    if (_disposed) return;
+                    string? prevTag = _currentSpeakingTag;
+                    _currentSpeakingTag = null;
+                    if (!string.IsNullOrEmpty(prevTag))
+                    {
+                        SpeechFinished?.Invoke(this, prevTag);
+                    }
+                };
+            }
+            return _synthesizer;
         }
 
         public void ToggleSpeak(string text, string languageNameOrCode, string tag = "")
@@ -100,7 +113,8 @@ namespace Lingo.Services
 
             try
             {
-                _synthesizer.SpeakAsync(text);
+                var synth = GetSynthesizer();
+                synth.SpeakAsync(text);
             }
             catch
             {
@@ -113,7 +127,7 @@ namespace Lingo.Services
         {
             try
             {
-                if (IsSpeaking)
+                if (IsSpeaking && _synthesizer != null)
                 {
                     _synthesizer.SpeakAsyncCancelAll();
                 }
@@ -122,7 +136,10 @@ namespace Lingo.Services
 
             string? prevTag = _currentSpeakingTag;
             _currentSpeakingTag = null;
-            SpeechFinished?.Invoke(this, prevTag);
+            if (!string.IsNullOrEmpty(prevTag))
+            {
+                SpeechFinished?.Invoke(this, prevTag);
+            }
         }
 
         private void SelectBestVoice(string langNameOrCode)
@@ -145,7 +162,8 @@ namespace Lingo.Services
 
             try
             {
-                var installedVoices = _synthesizer.GetInstalledVoices()
+                var synth = GetSynthesizer();
+                var installedVoices = synth.GetInstalledVoices()
                     .Where(v => v.Enabled)
                     .Select(v => v.VoiceInfo)
                     .ToList();
@@ -154,7 +172,7 @@ namespace Lingo.Services
                 var exact = installedVoices.FirstOrDefault(v => v.Culture.Name.Equals(culture, StringComparison.OrdinalIgnoreCase));
                 if (exact != null)
                 {
-                    _synthesizer.SelectVoice(exact.Name);
+                    synth.SelectVoice(exact.Name);
                     return;
                 }
 
@@ -162,7 +180,7 @@ namespace Lingo.Services
                 var prefixMatch = installedVoices.FirstOrDefault(v => v.Culture.TwoLetterISOLanguageName.Equals(twoLetter, StringComparison.OrdinalIgnoreCase));
                 if (prefixMatch != null)
                 {
-                    _synthesizer.SelectVoice(prefixMatch.Name);
+                    synth.SelectVoice(prefixMatch.Name);
                     return;
                 }
 
@@ -170,7 +188,7 @@ namespace Lingo.Services
                 var nameMatch = installedVoices.FirstOrDefault(v => v.Name.IndexOf(twoLetter, StringComparison.OrdinalIgnoreCase) >= 0);
                 if (nameMatch != null)
                 {
-                    _synthesizer.SelectVoice(nameMatch.Name);
+                    synth.SelectVoice(nameMatch.Name);
                     return;
                 }
             }
@@ -193,7 +211,8 @@ namespace Lingo.Services
             {
                 _disposed = true;
                 Stop();
-                _synthesizer.Dispose();
+                _synthesizer?.Dispose();
+                _synthesizer = null;
             }
         }
     }

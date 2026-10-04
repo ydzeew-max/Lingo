@@ -23,8 +23,17 @@ namespace Lingo.Services
 
         public bool IsListening => _isListening;
 
+        private bool _isSapiInitialized;
+
         public VoiceInputService()
         {
+            // Pure lazy loading: SpeechRecognitionEngine is not initialized until TriggerVoiceInput is clicked
+        }
+
+        private void EnsureSapiInitialized()
+        {
+            if (_isSapiInitialized) return;
+            _isSapiInitialized = true;
             InitializeSapiEngineIfAvailable();
         }
 
@@ -62,6 +71,7 @@ namespace Lingo.Services
 
         public void TriggerVoiceInput()
         {
+            EnsureSapiInitialized();
             // If SAPI engine is available with dictation grammar, start it
             if (_engine != null)
             {
@@ -125,7 +135,12 @@ namespace Lingo.Services
             {
                 _disposed = true;
                 Stop();
-                _engine?.Dispose();
+                try
+                {
+                    _engine?.Dispose();
+                }
+                catch { }
+                _engine = null;
             }
         }
     }
