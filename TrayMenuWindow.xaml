@@ -42,6 +42,38 @@
                     </StackPanel>
                 </Button>
 
+                <!-- Menu Item: Quick Translate -->
+                <Button Style="{StaticResource TitleBarButtonStyle}" 
+                        HorizontalAlignment="Stretch" 
+                        HorizontalContentAlignment="Left"
+                        Height="34" 
+                        Width="Auto"
+                        Padding="10,0"
+                        Margin="0,2,0,0"
+                        Click="QuickTranslate_Click"
+                        ToolTip="Быстрый перевод выделенного текста (Alt + Q)">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <materialDesign:PackIcon Kind="LightningBoltOutline" Width="16" Height="16" Foreground="{StaticResource AccentBrush}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="Быстрый перевод" Foreground="{StaticResource TextPrimary}" FontSize="12.5" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <!-- Menu Item: Screen Snip -->
+                <Button Style="{StaticResource TitleBarButtonStyle}" 
+                        HorizontalAlignment="Stretch" 
+                        HorizontalContentAlignment="Left"
+                        Height="34" 
+                        Width="Auto"
+                        Padding="10,0"
+                        Margin="0,2,0,0"
+                        Click="Snip_Click"
+                        ToolTip="Снимок экрана и перевод (Ctrl + Alt + S)">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <materialDesign:PackIcon Kind="Crop" Width="16" Height="16" Foreground="{StaticResource TextSecondary}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="Снимок экрана" Foreground="{StaticResource TextSecondary}" FontSize="12.5" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
                 <!-- Menu Item: Settings -->
                 <Button Style="{StaticResource TitleBarButtonStyle}" 
                         HorizontalAlignment="Stretch" 

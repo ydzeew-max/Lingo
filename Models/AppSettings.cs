@@ -13,5 +13,6 @@ namespace Lingo.Models
         public bool MinimizeToTrayOnClose { get; set; } = false;
         public bool AlwaysOnTop { get; set; } = true;
         public bool EnableShellContextMenu { get; set; } = true;
+        public string QuickHotkey { get; set; } = "Alt + Q";
     }
 }

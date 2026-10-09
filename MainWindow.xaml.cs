@@ -55,6 +55,7 @@ namespace Lingo
         private readonly VoiceInputService _voiceInput = new();
         private bool _isInitializing = true;
         private double _currentRotation = 0;
+        private QuickTranslateWindow? _quickTranslateWindow;
 
         public MainWindow()
         {
@@ -81,7 +82,7 @@ namespace Lingo
 
             Topmost = App.Settings.CurrentSettings.AlwaysOnTop;
 
-            _trayService = new TrayService(ShowAndActivate, OpenSettingsWindow);
+            _trayService = new TrayService(ShowAndActivate, OpenSettingsWindow, () => _ = TriggerQuickTranslateAsync(), () => _ = TriggerScreenSnipAsync());
         }
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -185,6 +186,7 @@ namespace Lingo
                 _hotkeyService.Register(handle, HotkeyService.MOD_CONTROL | HotkeyService.MOD_ALT, 0x54); // Ctrl+Alt+T and Ctrl+Alt+S
                 _hotkeyService.HotkeyPressed += HotkeyService_HotkeyPressed;
                 _hotkeyService.SnipHotkeyPressed += HotkeyService_SnipHotkeyPressed;
+                _hotkeyService.QuickHotkeyPressed += HotkeyService_QuickHotkeyPressed;
             }
             catch { }
         }
@@ -225,6 +227,7 @@ namespace Lingo
             _cts = null;
             _voiceInput.Dispose();
             _tts.Dispose();
+            _quickTranslateWindow?.Close();
             _hotkeyService?.Dispose();
             _trayService?.Dispose();
         }
@@ -245,6 +248,55 @@ namespace Lingo
         private async void HotkeyService_SnipHotkeyPressed(object? sender, EventArgs e)
         {
             await TriggerScreenSnipAsync();
+        }
+
+        private bool _isTriggeringQuick = false;
+
+        private async void HotkeyService_QuickHotkeyPressed(object? sender, EventArgs e)
+        {
+            await TriggerQuickTranslateAsync();
+        }
+
+        public async Task TriggerQuickTranslateAsync()
+        {
+            if (_isTriggeringQuick) return;
+            _isTriggeringQuick = true;
+
+            try
+            {
+                IntPtr targetHwnd = SelectionHelper.GetForegroundWindow();
+
+                // If QuickTranslateWindow is already active in foreground, toggle it closed
+                if (_quickTranslateWindow != null && _quickTranslateWindow.IsLoaded)
+                {
+                    IntPtr quickHwnd = new WindowInteropHelper(_quickTranslateWindow).Handle;
+                    _quickTranslateWindow.Close();
+                    _quickTranslateWindow = null;
+
+                    if (targetHwnd == quickHwnd)
+                    {
+                        return;
+                    }
+                }
+
+                SelectionHelper.GetCursorPos(out var cursorPt);
+                string selectedText = await SelectionHelper.TryGetSelectedTextAsync(targetHwnd);
+
+                Dispatcher.Invoke(() =>
+                {
+                    _quickTranslateWindow = new QuickTranslateWindow(targetHwnd, cursorPt, selectedText);
+                    _quickTranslateWindow.Show();
+                    _quickTranslateWindow.Activate();
+                });
+            }
+            catch (Exception ex)
+            {
+                App.LogError($"Quick translate error: {ex}");
+            }
+            finally
+            {
+                _isTriggeringQuick = false;
+            }
         }
 
         public async Task TriggerScreenSnipAsync()

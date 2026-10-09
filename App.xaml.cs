@@ -181,7 +181,7 @@ namespace Lingo
             return Path.Combine(dir, "error.log");
         }
 
-        private static void LogError(string message)
+        public static void LogError(string message)
         {
             try
             {

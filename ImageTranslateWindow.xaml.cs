@@ -551,14 +551,28 @@ namespace Lingo
                 if (string.IsNullOrWhiteSpace(block.TranslatedText))
                     continue;
 
-                // Strict coordinate clamping within image bounds (prevent flying off screen)
+                // Strict coordinate clamping within image bounds
                 double origX = Math.Max(0.0, Math.Min(imgW - 10.0, block.X));
                 double origY = Math.Max(0.0, Math.Min(imgH - 10.0, block.Y));
 
-                double maxAvailableW = Math.Max(10.0, imgW - origX);
+                double maxAvailableW = Math.Max(10.0, imgW - origX - 4.0);
                 double maxAvailableH = Math.Max(10.0, imgH - origY);
 
-                double blockW = Math.Max(10.0, Math.Min(maxAvailableW, block.Width));
+                // Smart Horizontal Expansion: allow box to expand into unused space on the right
+                double nextBlockX = imgW - 8.0;
+                foreach (var other in blocks)
+                {
+                    if (!ReferenceEquals(block, other) && other.X > origX + 12.0 && Math.Abs(other.Y - origY) < Math.Max(block.Height, other.Height) * 0.75)
+                    {
+                        nextBlockX = Math.Min(nextBlockX, other.X - 8.0);
+                    }
+                }
+
+                double availWidthToNext = Math.Max(block.Width, nextBlockX - origX);
+                double lenRatio = (double)block.TranslatedText.Length / Math.Max(1, block.OriginalText.Length);
+                double desiredW = block.Width * Math.Max(1.0, Math.Min(2.4, lenRatio * 1.15));
+                double blockW = Math.Max(10.0, Math.Min(availWidthToNext, desiredW));
+                blockW = Math.Min(maxAvailableW, blockW);
                 double blockH = Math.Max(10.0, Math.Min(maxAvailableH, block.Height));
 
                 // Pixel-accurate background reconstruction (supports gradients, shading, and solid colors)
@@ -566,7 +580,7 @@ namespace Lingo
                     _currentBitmap, 
                     (int)origX, (int)origY, (int)blockW, (int)blockH, 
                     block.BackgroundColor, 
-                    out WpfColor smartTextColor);
+                    out _);
 
                 var blockBorder = new Border
                 {
@@ -614,19 +628,14 @@ namespace Lingo
                     Margin = new Thickness(1, 0, 1, 0)
                 };
 
-                // Dynamic font calculation
-                double targetFontSize = Math.Max(9.5, Math.Min(24.0, blockH * 0.76));
-                if (block.TranslatedText.Length > block.OriginalText.Length)
-                {
-                    double exp = (double)block.TranslatedText.Length / Math.Max(1, block.OriginalText.Length);
-                    targetFontSize = Math.Max(9.0, targetFontSize / Math.Sqrt(exp));
-                }
+                // Dynamic font calculation with high legibility
+                double targetFontSize = Math.Max(10.5, Math.Min(22.0, blockH * 0.74));
 
                 var textBlock = new TextBlock
                 {
                     Text = block.TranslatedText,
-                    Foreground = new SolidColorBrush(smartTextColor),
-                    FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI, sans-serif"),
+                    Foreground = new SolidColorBrush(block.TextColor),
+                    FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI, -apple-system, BlinkMacSystemFont, Roboto, Helvetica Neue, Arial, sans-serif"),
                     FontWeight = FontWeights.SemiBold,
                     FontSize = targetFontSize,
                     TextAlignment = WpfTextAlignment.Left,
@@ -1088,7 +1097,7 @@ namespace Lingo
                     // 2. Draw translated overlay blocks
                     if (_visualResult?.Blocks != null && _isTranslatedMode)
                     {
-                        var typeface = new Typeface(new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI, sans-serif"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+                        var typeface = new Typeface(new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI, -apple-system, BlinkMacSystemFont, Roboto, Helvetica Neue, Arial, sans-serif"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
                         double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 
                         foreach (var block in _visualResult.Blocks)
@@ -1097,25 +1106,34 @@ namespace Lingo
 
                             double origX = Math.Max(0.0, Math.Min(origW - 10.0, block.X));
                             double origY = Math.Max(0.0, Math.Min(origH - 10.0, block.Y));
-                            double blockW = Math.Max(10.0, Math.Min(origW - origX, block.Width));
+
+                            double maxAvailableW = Math.Max(10.0, origW - origX - 4.0);
+                            double nextBlockX = origW - 8.0;
+                            foreach (var other in _visualResult.Blocks)
+                            {
+                                if (!ReferenceEquals(block, other) && other.X > origX + 12.0 && Math.Abs(other.Y - origY) < Math.Max(block.Height, other.Height) * 0.75)
+                                {
+                                    nextBlockX = Math.Min(nextBlockX, other.X - 8.0);
+                                }
+                            }
+
+                            double availWidthToNext = Math.Max(block.Width, nextBlockX - origX);
+                            double lenRatio = (double)block.TranslatedText.Length / Math.Max(1, block.OriginalText.Length);
+                            double desiredW = block.Width * Math.Max(1.0, Math.Min(2.4, lenRatio * 1.15));
+                            double blockW = Math.Max(10.0, Math.Min(availWidthToNext, desiredW));
+                            blockW = Math.Min(maxAvailableW, blockW);
                             double blockH = Math.Max(10.0, Math.Min(origH - origY, block.Height));
 
                             var bgBrush = CreateReconstructedBackgroundBrush(
                                 _currentBitmap,
                                 (int)origX, (int)origY, (int)blockW, (int)blockH,
                                 block.BackgroundColor,
-                                out WpfColor smartTextColor);
+                                out _);
 
                             // Draw reconstructed background patch
                             dc.DrawRectangle(bgBrush, null, new Rect(origX, origY, blockW, blockH));
 
-                            // Dynamic font calculation matching on-screen appearance
-                            double targetFontSize = Math.Max(9.5, Math.Min(24.0, blockH * 0.76));
-                            if (block.TranslatedText.Length > block.OriginalText.Length)
-                            {
-                                double exp = (double)block.TranslatedText.Length / Math.Max(1, block.OriginalText.Length);
-                                targetFontSize = Math.Max(9.0, targetFontSize / Math.Sqrt(exp));
-                            }
+                            double targetFontSize = Math.Max(10.5, Math.Min(22.0, blockH * 0.74));
 
                             var formattedText = new FormattedText(
                                 block.TranslatedText,
@@ -1123,7 +1141,7 @@ namespace Lingo
                                 System.Windows.FlowDirection.LeftToRight,
                                 typeface,
                                 targetFontSize,
-                                new SolidColorBrush(smartTextColor),
+                                new SolidColorBrush(block.TextColor),
                                 pixelsPerDip);
 
                             // Fit within block bounds
@@ -1137,7 +1155,7 @@ namespace Lingo
                                     System.Windows.FlowDirection.LeftToRight,
                                     typeface,
                                     targetFontSize,
-                                    new SolidColorBrush(smartTextColor),
+                                    new SolidColorBrush(block.TextColor),
                                     pixelsPerDip);
                             }
 

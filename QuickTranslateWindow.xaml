@@ -1,0 +1,319 @@
+<Window x:Class="Lingo.QuickTranslateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+        Title="Lingo Quick Translate"
+        Width="390"
+        MinWidth="340"
+        MinHeight="165"
+        MaxHeight="420"
+        SizeToContent="Height"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="CanResize"
+        FontFamily="{StaticResource MainFont}"
+        Deactivated="Window_Deactivated"
+        PreviewKeyDown="Window_PreviewKeyDown">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0"
+                      ResizeBorderThickness="6"
+                      CornerRadius="0"
+                      GlassFrameThickness="0" />
+    </WindowChrome.WindowChrome>
+
+    <Border Margin="12">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="26" ShadowDepth="5" Opacity="0.55" Color="#000000" />
+        </Border.Effect>
+
+        <!-- Main Window Frame -->
+        <Border x:Name="ContainerBorder"
+                Background="{StaticResource WindowBg}"
+                BorderBrush="{StaticResource WindowBorder}"
+                BorderThickness="1"
+                CornerRadius="12"
+                ClipToBounds="True">
+
+            <Grid Margin="12,10,12,10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" /> <!-- Row 0: Language Selector Bar + Pin/Close -->
+                    <RowDefinition Height="*" />    <!-- Row 1: Translation Card -->
+                    <RowDefinition Height="Auto" /> <!-- Row 2: Action Toolbar -->
+                </Grid.RowDefinitions>
+
+                <!-- ================= ROW 0: TOP BAR (LANGUAGE SELECTOR + PIN & CLOSE) ================= -->
+                <Grid Grid.Row="0" Margin="0,0,0,8" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Compact Language Selector Pill (just like MainWindow) -->
+                    <Border Grid.Column="0"
+                            Background="{StaticResource PillBg}"
+                            BorderBrush="{StaticResource PillBorder}"
+                            BorderThickness="1"
+                            CornerRadius="14"
+                            Padding="3,1"
+                            Margin="0,0,8,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Source Language Dropdown -->
+                            <ComboBox x:Name="SourceLangCombo"
+                                      Grid.Column="0"
+                                      FontSize="12"
+                                      Style="{StaticResource PillComboBoxStyle}"
+                                      SelectionChanged="Language_SelectionChanged" />
+
+                            <!-- Swap Languages Button ⇄ -->
+                            <Button x:Name="SwapButton"
+                                    Grid.Column="1"
+                                    Width="28" Height="24"
+                                    Style="{StaticResource SwapButtonStyle}"
+                                    Click="SwapLanguages_Click"
+                                    ToolTip="Поменять языки местами">
+                                <materialDesign:PackIcon Kind="SwapHorizontal" Width="15" Height="15" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                            </Button>
+
+                            <!-- Target Language Dropdown -->
+                            <ComboBox x:Name="TargetLangCombo"
+                                      Grid.Column="2"
+                                      FontSize="12"
+                                      Style="{StaticResource PillComboBoxStyle}"
+                                      SelectionChanged="Language_SelectionChanged" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Window Controls: Pin and Close -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- Pin Toggle Button -->
+                        <Button x:Name="PinButton"
+                                Style="{StaticResource TitleBarButtonStyle}"
+                                Width="28" Height="26"
+                                Click="Pin_Click"
+                                ToolTip="Закрепить окно (не закрывать при клике вне окна)">
+                            <materialDesign:PackIcon x:Name="PinIcon" Kind="PinOutline" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
+                        </Button>
+
+                        <!-- Close Button -->
+                        <Button Style="{StaticResource CloseButtonStyle}"
+                                Width="28" Height="26"
+                                Margin="2,0,0,0"
+                                Click="Close_Click"
+                                ToolTip="Закрыть (Esc)">
+                            <materialDesign:PackIcon Kind="Close" Width="14" Height="14" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- ================= ROW 1: TRANSLATION CARD ================= -->
+                <Border x:Name="ContentCardBorder"
+                        Grid.Row="1"
+                        Background="{StaticResource CardBg}"
+                        BorderBrush="{StaticResource CardBorder}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10,8,10,8">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" /> <!-- Status / Original Toggle -->
+                            <RowDefinition Height="Auto" /> <!-- Collapsible Original Text -->
+                            <RowDefinition Height="*" />    <!-- Translation Result / Input -->
+                        </Grid.RowDefinitions>
+
+                        <!-- Sub-header inside Card: Direction info + Original toggle + Offline badge -->
+                        <Grid Grid.Row="0" Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="DirectionStatusText"
+                                           Text="Быстрый перевод"
+                                           Foreground="{StaticResource TextMuted}"
+                                           FontSize="11"
+                                           VerticalAlignment="Center" />
+
+                                <!-- Offline Indicator Badge -->
+                                <Border x:Name="OfflineBadge"
+                                        Background="#25F59E0B"
+                                        BorderBrush="#40F59E0B"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="5,1"
+                                        Margin="6,0,0,0"
+                                        Visibility="Collapsed"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="Офлайн" Foreground="#F59E0B" FontSize="10" FontWeight="SemiBold" />
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Toggle Original Text Button -->
+                            <Button x:Name="ToggleOriginalButton"
+                                    Grid.Column="1"
+                                    Style="{StaticResource TitleBarButtonStyle}"
+                                    Width="Auto" Height="20"
+                                    Padding="6,0"
+                                    Visibility="Collapsed"
+                                    Click="ToggleOriginal_Click"
+                                    ToolTip="Показать / скрыть исходный выделенный текст">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="Оригинал" Foreground="{StaticResource TextMuted}" FontSize="10.5" VerticalAlignment="Center"/>
+                                    <materialDesign:PackIcon x:Name="OriginalChevron" Kind="ChevronDown" Width="12" Height="12" Foreground="{StaticResource TextMuted}" Margin="2,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <!-- Collapsible Original Text Box -->
+                        <Border x:Name="OriginalBorder"
+                                Grid.Row="1"
+                                Background="#14FFFFFF"
+                                BorderBrush="{StaticResource CardBorder}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="8,5"
+                                Margin="0,0,0,6"
+                                Visibility="Collapsed">
+                            <ScrollViewer MaxHeight="65" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <TextBlock x:Name="OriginalTextBlock"
+                                           Foreground="{StaticResource TextSecondary}"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap" />
+                            </ScrollViewer>
+                        </Border>
+
+                        <!-- Main Translation Box / Manual Input -->
+                        <ScrollViewer Grid.Row="2"
+                                      MinHeight="54"
+                                      MaxHeight="190"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <Grid>
+                                <!-- Loading Spinner -->
+                                <StackPanel x:Name="LoadingPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,8,0,8">
+                                    <materialDesign:PackIcon Kind="Sync"
+                                                             Width="15" Height="15"
+                                                             Foreground="{StaticResource AccentBrush}"
+                                                             Margin="0,0,7,0"
+                                                             VerticalAlignment="Center"
+                                                             RenderTransformOrigin="0.5,0.5">
+                                        <materialDesign:PackIcon.RenderTransform>
+                                            <RotateTransform x:Name="SpinnerRotate" Angle="0" />
+                                        </materialDesign:PackIcon.RenderTransform>
+                                    </materialDesign:PackIcon>
+                                    <TextBlock Text="Переводим..." Foreground="{StaticResource TextSecondary}" FontSize="13" VerticalAlignment="Center"/>
+                                </StackPanel>
+
+                                <!-- Watermark Placeholder when empty -->
+                                <TextBlock x:Name="PlaceholderText"
+                                           Text="Введите текст для перевода или выделите текст в любом окне и нажмите Alt + Q..."
+                                           Foreground="{StaticResource TextMuted}"
+                                           FontSize="12.5"
+                                           TextWrapping="Wrap"
+                                           IsHitTestVisible="False"
+                                           Margin="2,2,2,2"
+                                           Visibility="Collapsed" />
+
+                                <!-- Editable Translation / Input TextBox -->
+                                <TextBox x:Name="TranslationTextBox"
+                                         Background="Transparent"
+                                         Foreground="{StaticResource TextPrimary}"
+                                         BorderThickness="0"
+                                         FontSize="13.5"
+                                         FontFamily="{StaticResource MainFont}"
+                                         TextWrapping="Wrap"
+                                         AcceptsReturn="True"
+                                         IsReadOnly="False"
+                                         CaretBrush="{StaticResource AccentBrush}"
+                                         SelectionBrush="{StaticResource AccentBrush}"
+                                         Padding="0,1,0,2"
+                                         TextChanged="TranslationTextBox_TextChanged"/>
+                            </Grid>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- ================= ROW 2: CLEAR & INTUITIVE ACTION BAR ================= -->
+                <Grid Grid.Row="2" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: Explicit Labeled Pill Buttons (Copy & Replace) -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- Copy Button with Text Label -->
+                        <Button x:Name="CopyButton"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Height="28"
+                                Padding="10,0"
+                                Click="Copy_Click"
+                                ToolTip="Скопировать перевод в буфер обмена (Ctrl + C)">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <materialDesign:PackIcon x:Name="CopyIcon" Kind="ContentCopy" Width="13" Height="13" Foreground="{StaticResource TextSecondary}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="CopyButtonText" Text="Копировать" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <!-- Replace in Active Window Button with Clear Icon + Text Label -->
+                        <Button x:Name="ReplaceButton"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Height="28"
+                                Padding="10,0"
+                                Margin="6,0,0,0"
+                                Click="Replace_Click"
+                                ToolTip="Вставить перевод вместо выделенного текста в активном окне (Enter)">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <materialDesign:PackIcon Kind="FindReplace" Width="14" Height="14" Foreground="{StaticResource AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="Заменить" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+
+                    <!-- Right: Utility Icon Buttons (Listen, Clear, Open in Lingo) -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- Speak / Listen -->
+                        <Button x:Name="SpeakButton"
+                                Style="{StaticResource TitleBarButtonStyle}"
+                                Width="28" Height="28"
+                                Click="Speak_Click"
+                                ToolTip="Озвучить текст">
+                            <materialDesign:PackIcon x:Name="SpeakIcon" Kind="VolumeHigh" Width="15" Height="15" Foreground="{StaticResource TextSecondary}" />
+                        </Button>
+
+                        <!-- Clear Text -->
+                        <Button x:Name="ClearButton"
+                                Style="{StaticResource TitleBarButtonStyle}"
+                                Width="28" Height="28"
+                                Margin="2,0,0,0"
+                                Click="Clear_Click"
+                                ToolTip="Очистить поле">
+                            <materialDesign:PackIcon Kind="EraserVariant" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" />
+                        </Button>
+
+                        <!-- Open in Main Lingo Window -->
+                        <Button Style="{StaticResource TitleBarButtonStyle}"
+                                Width="28" Height="28"
+                                Margin="2,0,0,0"
+                                Click="OpenInLingo_Click"
+                                ToolTip="Открыть в главном окне Lingo">
+                            <materialDesign:PackIcon Kind="OpenInNew" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+            </Grid>
+        </Border>
+    </Border>
+</Window>

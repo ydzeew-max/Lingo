@@ -10,11 +10,15 @@ namespace Lingo.Services
         private NotifyIcon? _notifyIcon;
         private readonly Action _showMainWindow;
         private readonly Action _openSettings;
+        private readonly Action? _triggerQuickTranslate;
+        private readonly Action? _triggerSnip;
 
-        public TrayService(Action showMainWindow, Action openSettings)
+        public TrayService(Action showMainWindow, Action openSettings, Action? triggerQuickTranslate = null, Action? triggerSnip = null)
         {
             _showMainWindow = showMainWindow;
             _openSettings = openSettings;
+            _triggerQuickTranslate = triggerQuickTranslate;
+            _triggerSnip = triggerSnip;
             InitializeTray();
         }
 
@@ -43,7 +47,9 @@ namespace Lingo.Services
                             {
                                 Dispose();
                                 WpfApplication.Current.Shutdown();
-                            }
+                            },
+                            _triggerQuickTranslate,
+                            _triggerSnip
                         );
                         menu.ShowAtCursor(cursor);
                     });

@@ -9,6 +9,7 @@ namespace Lingo.Services
         private const int WM_HOTKEY = 0x0312;
         public const int HOTKEY_ID_TEXT = 9000;
         public const int HOTKEY_ID_SNIP = 9001;
+        public const int HOTKEY_ID_QUICK = 9002;
 
         [DllImport("user32.dll")]
         private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -24,6 +25,7 @@ namespace Lingo.Services
         private HwndSource? _source;
         public event EventHandler? HotkeyPressed;
         public event EventHandler? SnipHotkeyPressed;
+        public event EventHandler? QuickHotkeyPressed;
 
         public void Register(IntPtr windowHandle, uint modifiers = MOD_CONTROL | MOD_ALT, uint key = 0x54) // 0x54 = 'T'
         {
@@ -39,6 +41,10 @@ namespace Lingo.Services
             // Register Screen Snip hotkey (Ctrl + Alt + S, 0x53 = 'S')
             UnregisterHotKey(_windowHandle, HOTKEY_ID_SNIP);
             RegisterHotKey(_windowHandle, HOTKEY_ID_SNIP, MOD_CONTROL | MOD_ALT, 0x53);
+
+            // Register Quick Selection Translate hotkey (Alt + Q, 0x51 = 'Q')
+            UnregisterHotKey(_windowHandle, HOTKEY_ID_QUICK);
+            RegisterHotKey(_windowHandle, HOTKEY_ID_QUICK, MOD_ALT, 0x51);
         }
 
         private IntPtr HwndHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -56,6 +62,11 @@ namespace Lingo.Services
                     SnipHotkeyPressed?.Invoke(this, EventArgs.Empty);
                     handled = true;
                 }
+                else if (id == HOTKEY_ID_QUICK)
+                {
+                    QuickHotkeyPressed?.Invoke(this, EventArgs.Empty);
+                    handled = true;
+                }
             }
             return IntPtr.Zero;
         }
@@ -66,6 +77,7 @@ namespace Lingo.Services
             {
                 UnregisterHotKey(_windowHandle, HOTKEY_ID_TEXT);
                 UnregisterHotKey(_windowHandle, HOTKEY_ID_SNIP);
+                UnregisterHotKey(_windowHandle, HOTKEY_ID_QUICK);
                 _source?.RemoveHook(HwndHook);
                 _windowHandle = IntPtr.Zero;
             }

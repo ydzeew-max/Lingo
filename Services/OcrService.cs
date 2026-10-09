@@ -185,12 +185,12 @@ namespace Lingo.Services
                     return result;
 
                 // 1. Extract raw line bounding boxes from OCR
-                var rawLines = new List<RawOcrLine>();
+                var rawLineSegments = new List<RawOcrLine>();
 
                 foreach (var line in bestOcrResult.Lines)
                 {
-                    string text = line.Text?.Trim() ?? string.Empty;
-                    if (string.IsNullOrWhiteSpace(text))
+                    string rawText = line.Text?.Trim() ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(rawText))
                         continue;
 
                     double minX = double.MaxValue, minY = double.MaxValue;
@@ -220,14 +220,85 @@ namespace Lingo.Services
                     if (origW < 3 || origH < 3)
                         continue;
 
-                    rawLines.Add(new RawOcrLine
+                    rawLineSegments.Add(new RawOcrLine
                     {
-                        Text = text,
+                        Text = rawText,
                         X = origX,
                         Y = origY,
                         Width = origW,
                         Height = origH
                     });
+                }
+
+                // 1.5. Horizontal baseline stitching:
+                // Merge split segments on the same horizontal line while preserving wide column gaps!
+                var stitchedLines = new List<RawOcrLine>();
+                var sortedSegments = rawLineSegments.OrderBy(s => s.Y).ThenBy(s => s.X).ToList();
+                var usedIndices = new HashSet<int>();
+
+                for (int i = 0; i < sortedSegments.Count; i++)
+                {
+                    if (usedIndices.Contains(i)) continue;
+
+                    var baseSeg = sortedSegments[i];
+                    usedIndices.Add(i);
+
+                    var lineGroup = new List<RawOcrLine> { baseSeg };
+
+                    for (int j = i + 1; j < sortedSegments.Count; j++)
+                    {
+                        if (usedIndices.Contains(j)) continue;
+                        var other = sortedSegments[j];
+
+                        double baseMidY = baseSeg.Y + baseSeg.Height / 2.0;
+                        double otherMidY = other.Y + other.Height / 2.0;
+                        double vertDiff = Math.Abs(baseMidY - otherMidY);
+                        double maxH = Math.Max(baseSeg.Height, other.Height);
+
+                        if (vertDiff <= maxH * 0.48)
+                        {
+                            lineGroup.Add(other);
+                            usedIndices.Add(j);
+                        }
+                    }
+
+                    lineGroup = lineGroup.OrderBy(s => s.X).ToList();
+
+                    var currentMerged = lineGroup[0];
+                    for (int k = 1; k < lineGroup.Count; k++)
+                    {
+                        var nextSeg = lineGroup[k];
+                        double gap = nextSeg.X - (currentMerged.X + currentMerged.Width);
+
+                        if (gap >= -4.0 && gap < 180.0)
+                        {
+                            currentMerged.Text = (currentMerged.Text + " " + nextSeg.Text).Trim();
+                            double rightMost = Math.Max(currentMerged.X + currentMerged.Width, nextSeg.X + nextSeg.Width);
+                            currentMerged.Width = rightMost - currentMerged.X;
+                            currentMerged.Height = Math.Max(currentMerged.Height, nextSeg.Height);
+                            currentMerged.Y = Math.Min(currentMerged.Y, nextSeg.Y);
+                        }
+                        else
+                        {
+                            stitchedLines.Add(currentMerged);
+                            currentMerged = nextSeg;
+                        }
+                    }
+                    stitchedLines.Add(currentMerged);
+                }
+
+                var rawLines = new List<RawOcrLine>();
+                foreach (var line in stitchedLines)
+                {
+                    string fixedText = OcrTextFixer.FixOcrText(line.Text);
+                    if (!string.Equals(line.Text, fixedText, StringComparison.Ordinal))
+                    {
+                        System.Diagnostics.Debug.WriteLine($"[OCR Fix] '{line.Text}' -> '{fixedText}'");
+                    }
+                    if (string.IsNullOrWhiteSpace(fixedText)) continue;
+
+                    line.Text = fixedText;
+                    rawLines.Add(line);
                 }
 
                 // Calculate median text height among multi-character words
@@ -687,8 +758,71 @@ namespace Lingo.Services
                     byte avgB = (byte)(sumB / dominantCluster.Count);
 
                     double luminance = (0.299 * avgR + 0.587 * avgG + 0.114 * avgB) / 255.0;
-                    WpfColor textColor = luminance > 0.52 ? WpfColor.FromRgb(15, 15, 15) : WpfColor.FromRgb(250, 250, 250);
                     WpfColor bgColor = WpfColor.FromRgb(avgR, avgG, avgB);
+
+                    // Sample interior pixels to extract true foreground font color
+                    var fgColors = new List<Color>();
+                    int sampleStepX = Math.Max(1, w / 60);
+                    int sampleStepY = Math.Max(1, h / 12);
+
+                    for (int py = y + 1; py < y + h - 1; py += sampleStepY)
+                    {
+                        for (int px = x + 1; px < x + w - 1; px += sampleStepX)
+                        {
+                            if (px < bmp.Width && py < bmp.Height)
+                            {
+                                var pix = bmp.GetPixel(px, py);
+                                int dR = pix.R - avgR;
+                                int dG = pix.G - avgG;
+                                int dB = pix.B - avgB;
+                                double dist = Math.Sqrt(dR * dR + dG * dG + dB * dB);
+
+                                // If pixel stands out from background significantly, it's text
+                                if (dist > 36.0)
+                                {
+                                    fgColors.Add(pix);
+                                }
+                            }
+                        }
+                    }
+
+                    WpfColor textColor;
+                    if (fgColors.Count >= 4)
+                    {
+                        // Sort foreground pixels by contrast against background (extract core stroke color)
+                        var topFg = fgColors.OrderByDescending(c => {
+                            int dR = c.R - avgR;
+                            int dG = c.G - avgG;
+                            int dB = c.B - avgB;
+                            return dR * dR + dG * dG + dB * dB;
+                        }).Take(Math.Max(3, fgColors.Count / 2)).ToList();
+
+                        long fgR = 0, fgG = 0, fgB = 0;
+                        foreach (var col in topFg)
+                        {
+                            fgR += col.R;
+                            fgG += col.G;
+                            fgB += col.B;
+                        }
+                        byte textR = (byte)(fgR / topFg.Count);
+                        byte textG = (byte)(fgG / topFg.Count);
+                        byte textB = (byte)(fgB / topFg.Count);
+
+                        // Ensure sufficient contrast against background
+                        double textLum = (0.299 * textR + 0.587 * textG + 0.114 * textB) / 255.0;
+                        if (luminance < 0.45 && textLum < 0.45)
+                        {
+                            double boost = 0.65 / Math.Max(0.1, textLum);
+                            textR = (byte)Math.Clamp((int)(textR * boost), 0, 255);
+                            textG = (byte)Math.Clamp((int)(textG * boost), 0, 255);
+                            textB = (byte)Math.Clamp((int)(textB * boost), 0, 255);
+                        }
+                        textColor = WpfColor.FromRgb(textR, textG, textB);
+                    }
+                    else
+                    {
+                        textColor = luminance > 0.52 ? WpfColor.FromRgb(15, 15, 15) : WpfColor.FromRgb(250, 250, 250);
+                    }
 
                     return (bgColor, textColor);
                 }

@@ -12,14 +12,18 @@ namespace Lingo
         private readonly Action _onOpen;
         private readonly Action _onSettings;
         private readonly Action _onExit;
+        private readonly Action? _onQuickTranslate;
+        private readonly Action? _onSnip;
         private bool _isClosing = false;
 
-        public TrayMenuWindow(Action onOpen, Action onSettings, Action onExit)
+        public TrayMenuWindow(Action onOpen, Action onSettings, Action onExit, Action? onQuickTranslate = null, Action? onSnip = null)
         {
             InitializeComponent();
             _onOpen = onOpen;
             _onSettings = onSettings;
             _onExit = onExit;
+            _onQuickTranslate = onQuickTranslate;
+            _onSnip = onSnip;
         }
 
         public void ShowAtCursor(System.Drawing.Point cursor)
@@ -67,6 +71,18 @@ namespace Lingo
         {
             CloseMenu();
             _onOpen.Invoke();
+        }
+
+        private void QuickTranslate_Click(object sender, RoutedEventArgs e)
+        {
+            CloseMenu();
+            _onQuickTranslate?.Invoke();
+        }
+
+        private void Snip_Click(object sender, RoutedEventArgs e)
+        {
+            CloseMenu();
+            _onSnip?.Invoke();
         }
 
         private void Settings_Click(object sender, RoutedEventArgs e)

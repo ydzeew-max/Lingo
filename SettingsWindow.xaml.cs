@@ -38,6 +38,7 @@ namespace Lingo
             var s = App.Settings.CurrentSettings;
 
             HotkeyText.Text = $"{s.HotkeyModifiers} + {s.HotkeyKey}";
+            QuickHotkeyText.Text = s.QuickHotkey ?? "Alt + Q";
 
             // Select matching API
             string currentApi = s.TranslationApi ?? "Google";
