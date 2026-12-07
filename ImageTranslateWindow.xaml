@@ -1,7 +1,7 @@
-<Window x:Class="Lingo.ImageTranslateWindow"
+﻿<Window x:Class="Lingo.ImageTranslateWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+        xmlns:controls="clr-namespace:Lingo.Controls"
         Title="Перевод фото — Lingo"
         Height="640" Width="920"
         MinHeight="460" MinWidth="600"
@@ -23,7 +23,7 @@
     <!-- Outer Drop Shadow -->
     <Border Margin="14">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="30" ShadowDepth="6" Opacity="0.45" Color="#000000" />
+            <DropShadowEffect BlurRadius="30" ShadowDepth="6" Opacity="0.45" Color="#000000" RenderingBias="Performance" />
         </Border.Effect>
 
         <!-- Main Frame with Smooth Rounded Corners & Modern Charcoal Glass -->
@@ -73,7 +73,7 @@
 
                     <!-- Translation Engine Dropdown in Header -->
                     <StackPanel Grid.Column="1" HorizontalAlignment="Center" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
-                        <materialDesign:PackIcon Kind="Translate" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <controls:AppIcon Kind="Translate" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <ComboBox x:Name="EngineCombo" 
                                   Width="190" Height="28" 
                                   FontSize="12"
@@ -88,43 +88,14 @@
 
                     <!-- Titlebar Controls -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
-                        <!-- Quick Save Image Button in Title Bar -->
-                        <Button Height="28" 
-                                Padding="9,0" 
-                                Margin="0,0,10,0" 
-                                Background="#1A60CDFF" 
-                                BorderBrush="#3560CDFF" 
-                                BorderThickness="1" 
-                                Cursor="Hand" 
-                                Click="SaveImage_Click" 
-                                ToolTip="Сохранить фото в файл... (Ctrl + S)">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="14" Padding="{TemplateBinding Padding}">
-                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="bd" Property="Background" Value="#3060CDFF"/>
-                                            <Setter TargetName="bd" Property="BorderBrush" Value="#6060CDFF"/>
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Button.Template>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <materialDesign:PackIcon Kind="ContentSaveOutline" Width="14" Height="14" Foreground="#60CDFF" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                <TextBlock Text="Сохранить" Foreground="#FFFFFF" FontWeight="SemiBold" FontSize="11.5" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Button>
-
                         <Button Style="{StaticResource TitleBarButtonStyle}" Click="Minimize_Click" ToolTip="Свернуть">
-                            <materialDesign:PackIcon Kind="Minus" Width="16" Height="16" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                            <controls:AppIcon Kind="Minus" Width="16" Height="16" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                         </Button>
                         <Button Style="{StaticResource TitleBarButtonStyle}" Click="Maximize_Click" ToolTip="Развернуть" Margin="4,0,0,0">
-                            <materialDesign:PackIcon x:Name="MaximizeIcon" Kind="CropSquare" Width="15" Height="15" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                            <controls:AppIcon x:Name="MaximizeIcon" Kind="CropSquare" Width="15" Height="15" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                         </Button>
                         <Button Style="{StaticResource CloseButtonStyle}" Click="Close_Click" ToolTip="Закрыть" Margin="4,0,0,0">
-                            <materialDesign:PackIcon Kind="Close" Width="16" Height="16" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                            <controls:AppIcon Kind="Close" Width="16" Height="16" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -345,7 +316,7 @@
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
                                     </Button.Template>
-                                    <materialDesign:PackIcon x:Name="ToggleModeIcon" Kind="EyeOutline" Width="17" Height="17" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                    <controls:AppIcon x:Name="ToggleModeIcon" Kind="EyeOutline" Width="17" Height="17" VerticalAlignment="Center" HorizontalAlignment="Center"/>
                                 </Button>
 
                                 <!-- Zoom Reset / Percent Indicator Button -->
@@ -394,7 +365,7 @@
                                                 Width="28" Height="26" 
                                                 Click="SwapLanguages_Click" 
                                                 ToolTip="Поменять языки местами">
-                                            <materialDesign:PackIcon Kind="SwapHorizontal" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
+                                            <controls:AppIcon Kind="SwapHorizontal" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
                                         </Button>
 
                                         <!-- Target Language -->
@@ -416,7 +387,7 @@
                                         Margin="0,0,4,0"
                                         Click="SpeakAll_Click" 
                                         ToolTip="Озвучить переведенный текст (клик)">
-                                    <materialDesign:PackIcon x:Name="SpeakAllIcon" Kind="VolumeHigh" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
+                                    <controls:AppIcon x:Name="SpeakAllIcon" Kind="VolumeHigh" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
                                 </Button>
 
                                 <!-- Quick Action: Copy All Text with animated checkmark -->
@@ -425,11 +396,11 @@
                                         Margin="0,0,4,0"
                                         Click="CopyAll_Click" 
                                         ToolTip="Скопировать весь переведенный текст">
-                                    <materialDesign:PackIcon x:Name="CopyAllIcon" Kind="ContentCopy" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
-                                        <materialDesign:PackIcon.RenderTransform>
+                                    <controls:AppIcon x:Name="CopyAllIcon" Kind="ContentCopy" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                        <controls:AppIcon.RenderTransform>
                                             <ScaleTransform x:Name="CopyAllScale" ScaleX="1.0" ScaleY="1.0" />
-                                        </materialDesign:PackIcon.RenderTransform>
-                                    </materialDesign:PackIcon>
+                                        </controls:AppIcon.RenderTransform>
+                                    </controls:AppIcon>
                                 </Button>
 
                                 <!-- Quick Action: Copy Translated Image with animated checkmark -->
@@ -438,11 +409,11 @@
                                         Margin="0,0,4,0" 
                                         Click="CopyImage_Click" 
                                         ToolTip="Скопировать изображение с переводом в буфер обмена (Ctrl + C)">
-                                    <materialDesign:PackIcon x:Name="CopyImageIcon" Kind="ImageOutline" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
-                                        <materialDesign:PackIcon.RenderTransform>
+                                    <controls:AppIcon x:Name="CopyImageIcon" Kind="ImageOutline" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                        <controls:AppIcon.RenderTransform>
                                             <ScaleTransform x:Name="CopyImageScale" ScaleX="1.0" ScaleY="1.0" />
-                                        </materialDesign:PackIcon.RenderTransform>
-                                    </materialDesign:PackIcon>
+                                        </controls:AppIcon.RenderTransform>
+                                    </controls:AppIcon>
                                 </Button>
 
                                 <!-- Quick Action: Save Translated Image to Disk (Opens File Explorer) -->
@@ -451,11 +422,11 @@
                                         Margin="0,0,4,0" 
                                         Click="SaveImage_Click" 
                                         ToolTip="Сохранить фото в файл... (Ctrl + S)">
-                                    <materialDesign:PackIcon x:Name="SaveImageIcon" Kind="ContentSaveOutline" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
-                                        <materialDesign:PackIcon.RenderTransform>
+                                    <controls:AppIcon x:Name="SaveImageIcon" Kind="ContentSaveOutline" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                        <controls:AppIcon.RenderTransform>
                                             <ScaleTransform x:Name="SaveImageScale" ScaleX="1.0" ScaleY="1.0" />
-                                        </materialDesign:PackIcon.RenderTransform>
-                                    </materialDesign:PackIcon>
+                                        </controls:AppIcon.RenderTransform>
+                                    </controls:AppIcon>
                                 </Button>
 
                                 <!-- Quick Action: New Screen Snip -->
@@ -463,7 +434,7 @@
                                         Width="32" Height="30" 
                                         Click="NewSnip_Click" 
                                         ToolTip="Сделать новый снимок экрана (Ctrl + Alt + S)">
-                                    <materialDesign:PackIcon Kind="CameraOutline" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
+                                    <controls:AppIcon Kind="CameraOutline" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
                                 </Button>
                             </StackPanel>
                         </Border>

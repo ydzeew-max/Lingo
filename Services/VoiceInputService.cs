@@ -129,18 +129,26 @@ namespace Lingo.Services
             catch { }
         }
 
+        public void ReleaseResources()
+        {
+            Stop();
+            try
+            {
+                _engine?.Dispose();
+            }
+            catch { }
+            _engine = null;
+            _isSapiInitialized = false;
+        }
+
         public void Dispose()
         {
             if (!_disposed)
             {
                 _disposed = true;
-                Stop();
-                try
-                {
-                    _engine?.Dispose();
-                }
-                catch { }
-                _engine = null;
+                ReleaseResources();
+                TextRecognized = null;
+                ListeningStateChanged = null;
             }
         }
     }

@@ -205,14 +205,25 @@ namespace Lingo.Services
             return name.Trim();
         }
 
+        public void ReleaseResources()
+        {
+            Stop();
+            try
+            {
+                _synthesizer?.Dispose();
+            }
+            catch { }
+            _synthesizer = null;
+        }
+
         public void Dispose()
         {
             if (!_disposed)
             {
                 _disposed = true;
-                Stop();
-                _synthesizer?.Dispose();
-                _synthesizer = null;
+                ReleaseResources();
+                SpeechStarted = null;
+                SpeechFinished = null;
             }
         }
     }

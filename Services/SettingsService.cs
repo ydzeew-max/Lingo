@@ -12,6 +12,7 @@ namespace Lingo.Services
             "Lingo"
         );
         private static readonly string FilePath = Path.Combine(FolderPath, "settings.json");
+        private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         public AppSettings CurrentSettings { get; private set; }
 
@@ -41,20 +42,23 @@ namespace Lingo.Services
             return new AppSettings();
         }
 
-        public void Save(AppSettings settings)
+        public void Save(AppSettings settings, bool syncShellContextMenu = true)
         {
             try
             {
                 CurrentSettings = settings;
                 Directory.CreateDirectory(FolderPath);
-                string json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
+                string json = JsonSerializer.Serialize(settings, JsonOptions);
                 File.WriteAllText(FilePath, json);
 
-                try
+                if (syncShellContextMenu)
                 {
-                    ShellContextMenuService.SetContextMenuEnabled(settings.EnableShellContextMenu);
+                    try
+                    {
+                        ShellContextMenuService.SetContextMenuEnabled(settings.EnableShellContextMenu);
+                    }
+                    catch { }
                 }
-                catch { }
             }
             catch { }
         }

@@ -1,17 +1,19 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Threading.Tasks;
 using Windows.Globalization;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
-using Windows.Storage.Streams;
+using WinRT;
 using WpfColor = System.Windows.Media.Color;
 
 namespace Lingo.Services
@@ -33,23 +35,77 @@ namespace Lingo.Services
     public class OcrVisualResult : IDisposable
     {
         public List<OcrTextBlock> Blocks { get; set; } = new();
-        public Bitmap OriginalBitmap { get; set; } = null!;
+        public Bitmap? OriginalBitmap { get; set; }
         public string FullText { get; set; } = string.Empty;
         public string DetectedLanguage { get; set; } = "Русский";
         public string DetectedLanguageCode { get; set; } = "ru";
+        private bool _disposed;
 
         public void Dispose()
         {
+            if (_disposed)
+                return;
+
+            _disposed = true;
             try
             {
                 OriginalBitmap?.Dispose();
             }
             catch { }
+            finally
+            {
+                OriginalBitmap = null;
+                Blocks.Clear();
+            }
         }
     }
 
     public class OcrService
     {
+        [ComImport]
+        [Guid("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private unsafe interface IMemoryBufferByteAccess
+        {
+            void GetBuffer(out byte* buffer, out uint capacity);
+        }
+
+        private static readonly ConcurrentDictionary<string, OcrEngine?> ExactEngineCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, OcrEngine?> FallbackEngineCache = new(StringComparer.OrdinalIgnoreCase);
+
+        // Primary script-distinct languages run first to avoid simultaneously loading 6 heavy WinRT OCR models
+        private static readonly (string tag, string name, string code)[] PrimaryCandidateLanguages = new[]
+        {
+            ("ru-RU", "Русский", "ru"),
+            ("en-US", "English", "en"),
+            ("zh-Hans-CN", "中文 (Китайский)", "zh")
+        };
+
+        private static readonly (string tag, string name, string code)[] SecondaryCandidateLanguages = new[]
+        {
+            ("de-DE", "Deutsch (Немецкий)", "de"),
+            ("fr-FR", "Français (Французский)", "fr"),
+            ("es-ES", "Español (Испанский)", "es")
+        };
+
+        private static readonly ColorMatrix ContrastColorMatrix = new(new float[][]
+        {
+            new float[] {1.26f, 0, 0, 0, 0},
+            new float[] {0, 1.26f, 0, 0, 0},
+            new float[] {0, 0, 1.26f, 0, 0},
+            new float[] {0, 0, 0, 1, 0},
+            new float[] {-0.13f, -0.13f, -0.13f, 0, 1}
+        });
+
+        private static readonly ColorMatrix InvertColorMatrix = new(new float[][]
+        {
+            new float[] {-1, 0,  0,  0, 0},
+            new float[] { 0, -1, 0,  0, 0},
+            new float[] { 0,  0, -1, 0, 0},
+            new float[] { 0,  0,  0, 1, 0},
+            new float[] { 1,  1,  1, 0, 1}
+        });
+
         private static readonly Dictionary<string, string> LanguageTagMap = new(StringComparer.OrdinalIgnoreCase)
         {
             { "Автоопределение", "auto" },
@@ -103,80 +159,78 @@ namespace Lingo.Services
             { "Dutch", "nl-NL" }
         };
 
+        public static void ClearEngineCache()
+        {
+            ExactEngineCache.Clear();
+            FallbackEngineCache.Clear();
+        }
+
         public async Task<OcrVisualResult> RecognizeVisualBlocksAsync(Bitmap sourceBitmap, string? preferredLang = null)
         {
-            var result = new OcrVisualResult
-            {
-                OriginalBitmap = (Bitmap)sourceBitmap.Clone()
-            };
+            var result = new OcrVisualResult();
 
             if (sourceBitmap == null || sourceBitmap.Width < 2 || sourceBitmap.Height < 2)
                 return result;
 
             try
             {
-                // Standardize and normalize resolution for optimal OCR text recognition across all resolutions
                 double scale = 1.0;
-                Bitmap processBitmap;
 
                 double maxDim = Math.Max(sourceBitmap.Width, sourceBitmap.Height);
                 double minDim = Math.Min(sourceBitmap.Width, sourceBitmap.Height);
 
                 if (minDim < 600 || maxDim < 1600)
                 {
-                    // For small or low-DPI images, upscale smoothly to reveal small font details
                     scale = Math.Min(3.0, Math.Max(1.6, 1800.0 / maxDim));
                 }
                 else if (maxDim > 2500)
                 {
-                    // For massive 4K/high-res captures, downscale slightly so Windows OCR stays in its sweet spot
                     scale = 2400.0 / maxDim;
                 }
 
-                int targetW = (int)Math.Round(sourceBitmap.Width * scale);
-                int targetH = (int)Math.Round(sourceBitmap.Height * scale);
-
-                processBitmap = new Bitmap(targetW, targetH, PixelFormat.Format32bppArgb);
-                using (var g = Graphics.FromImage(processBitmap))
+                // Cap total pixel count (~4.2 MP / ~16 MB ARGB) to avoid oversized wide-strip allocations
+                double totalTargetPixels = (sourceBitmap.Width * scale) * (sourceBitmap.Height * scale);
+                const double MaxTargetPixels = 4_200_000.0;
+                if (totalTargetPixels > MaxTargetPixels)
                 {
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.SmoothingMode = SmoothingMode.HighQuality;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    g.CompositingQuality = CompositingQuality.HighQuality;
-
-                    // Clean contrast & clarity boost (+26%)
-                    using var attr = new ImageAttributes();
-                    float c = 1.26f;
-                    float t = (1.0f - c) / 2.0f;
-                    attr.SetColorMatrix(new ColorMatrix(new float[][]
-                    {
-                        new float[] {c, 0, 0, 0, 0},
-                        new float[] {0, c, 0, 0, 0},
-                        new float[] {0, 0, c, 0, 0},
-                        new float[] {0, 0, 0, 1, 0},
-                        new float[] {t, t, t, 0, 1}
-                    }));
-
-                    g.DrawImage(sourceBitmap, new Rectangle(0, 0, targetW, targetH), 0, 0, sourceBitmap.Width, sourceBitmap.Height, GraphicsUnit.Pixel, attr);
+                    scale *= Math.Sqrt(MaxTargetPixels / totalTargetPixels);
                 }
 
-                // Recognize with smart language selection
-                var (bestOcrResult, detectedLanguage, detectedCode) = await SmartAutoDetectAndRecognizeAsync(processBitmap, preferredLang);
+                int targetW = Math.Max(2, (int)Math.Round(sourceBitmap.Width * scale));
+                int targetH = Math.Max(2, (int)Math.Round(sourceBitmap.Height * scale));
 
-                // Fallback Pass: Invert bitmap for dark mode screenshots if text count was poor
-                if (bestOcrResult == null || bestOcrResult.Lines == null || bestOcrResult.Lines.Count == 0)
+                OcrResult? bestOcrResult;
+                string detectedLanguage;
+                string detectedCode;
+
+                using (var processBitmap = new Bitmap(targetW, targetH, PixelFormat.Format32bppArgb))
                 {
-                    using var inverted = InvertBitmap(processBitmap);
-                    var (invResult, invLang, invCode) = await SmartAutoDetectAndRecognizeAsync(inverted, preferredLang);
-                    if (invResult != null && invResult.Lines != null && invResult.Lines.Count > 0)
+                    using (var g = Graphics.FromImage(processBitmap))
                     {
-                        bestOcrResult = invResult;
-                        detectedLanguage = invLang;
-                        detectedCode = invCode;
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.SmoothingMode = SmoothingMode.HighQuality;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.CompositingQuality = CompositingQuality.HighQuality;
+
+                        using var attr = new ImageAttributes();
+                        attr.SetColorMatrix(ContrastColorMatrix);
+                        g.DrawImage(sourceBitmap, new Rectangle(0, 0, targetW, targetH), 0, 0, sourceBitmap.Width, sourceBitmap.Height, GraphicsUnit.Pixel, attr);
+                    }
+
+                    (bestOcrResult, detectedLanguage, detectedCode) = await SmartAutoDetectAndRecognizeAsync(processBitmap, preferredLang);
+
+                    if (bestOcrResult == null || bestOcrResult.Lines == null || bestOcrResult.Lines.Count == 0)
+                    {
+                        using var inverted = InvertBitmap(processBitmap);
+                        var (invResult, invLang, invCode) = await SmartAutoDetectAndRecognizeAsync(inverted, preferredLang);
+                        if (invResult != null && invResult.Lines != null && invResult.Lines.Count > 0)
+                        {
+                            bestOcrResult = invResult;
+                            detectedLanguage = invLang;
+                            detectedCode = invCode;
+                        }
                     }
                 }
-
-                processBitmap.Dispose();
 
                 result.DetectedLanguage = detectedLanguage;
                 result.DetectedLanguageCode = detectedCode;
@@ -185,7 +239,7 @@ namespace Lingo.Services
                     return result;
 
                 // 1. Extract raw line bounding boxes from OCR
-                var rawLineSegments = new List<RawOcrLine>();
+                var rawLineSegments = new List<RawOcrLine>(bestOcrResult.Lines.Count);
 
                 foreach (var line in bestOcrResult.Lines)
                 {
@@ -230,47 +284,62 @@ namespace Lingo.Services
                     });
                 }
 
-                // 1.5. Horizontal baseline stitching:
-                // Merge split segments on the same horizontal line while preserving wide column gaps!
-                var stitchedLines = new List<RawOcrLine>();
-                var sortedSegments = rawLineSegments.OrderBy(s => s.Y).ThenBy(s => s.X).ToList();
+                // 1.5. Horizontal baseline stitching
+                var stitchedLines = new List<RawOcrLine>(rawLineSegments.Count);
+                rawLineSegments.Sort((a, b) =>
+                {
+                    int cmp = a.Y.CompareTo(b.Y);
+                    return cmp != 0 ? cmp : a.X.CompareTo(b.X);
+                });
                 var usedIndices = new HashSet<int>();
+                var lineGroup = new List<RawOcrLine>(8);
 
-                for (int i = 0; i < sortedSegments.Count; i++)
+                for (int i = 0; i < rawLineSegments.Count; i++)
                 {
                     if (usedIndices.Contains(i)) continue;
 
-                    var baseSeg = sortedSegments[i];
+                    var baseSeg = rawLineSegments[i];
                     usedIndices.Add(i);
 
-                    var lineGroup = new List<RawOcrLine> { baseSeg };
+                    lineGroup.Clear();
+                    lineGroup.Add(baseSeg);
 
-                    for (int j = i + 1; j < sortedSegments.Count; j++)
+                    for (int j = i + 1; j < rawLineSegments.Count; j++)
                     {
                         if (usedIndices.Contains(j)) continue;
-                        var other = sortedSegments[j];
+                        var other = rawLineSegments[j];
+
+                        double minH = Math.Min(baseSeg.Height, other.Height);
+                        double maxH = Math.Max(baseSeg.Height, other.Height);
+
+                        if (minH / maxH < 0.65)
+                            continue;
+
+                        double overlapY = Math.Min(baseSeg.Y + baseSeg.Height, other.Y + other.Height) - Math.Max(baseSeg.Y, other.Y);
+                        if (overlapY < minH * 0.55)
+                            continue;
 
                         double baseMidY = baseSeg.Y + baseSeg.Height / 2.0;
                         double otherMidY = other.Y + other.Height / 2.0;
-                        double vertDiff = Math.Abs(baseMidY - otherMidY);
-                        double maxH = Math.Max(baseSeg.Height, other.Height);
+                        if (Math.Abs(baseMidY - otherMidY) > minH * 0.38)
+                            continue;
 
-                        if (vertDiff <= maxH * 0.48)
-                        {
-                            lineGroup.Add(other);
-                            usedIndices.Add(j);
-                        }
+                        lineGroup.Add(other);
+                        usedIndices.Add(j);
                     }
 
-                    lineGroup = lineGroup.OrderBy(s => s.X).ToList();
+                    if (lineGroup.Count > 1)
+                        lineGroup.Sort((a, b) => a.X.CompareTo(b.X));
 
                     var currentMerged = lineGroup[0];
                     for (int k = 1; k < lineGroup.Count; k++)
                     {
                         var nextSeg = lineGroup[k];
+                        double minH = Math.Min(currentMerged.Height, nextSeg.Height);
                         double gap = nextSeg.X - (currentMerged.X + currentMerged.Width);
+                        double maxStitchGap = Math.Max(12.0, minH * 1.10);
 
-                        if (gap >= -4.0 && gap < 180.0)
+                        if (gap >= -3.0 && gap <= maxStitchGap)
                         {
                             currentMerged.Text = (currentMerged.Text + " " + nextSeg.Text).Trim();
                             double rightMost = Math.Max(currentMerged.X + currentMerged.Width, nextSeg.X + nextSeg.Width);
@@ -287,14 +356,10 @@ namespace Lingo.Services
                     stitchedLines.Add(currentMerged);
                 }
 
-                var rawLines = new List<RawOcrLine>();
+                var rawLines = new List<RawOcrLine>(stitchedLines.Count);
                 foreach (var line in stitchedLines)
                 {
                     string fixedText = OcrTextFixer.FixOcrText(line.Text);
-                    if (!string.Equals(line.Text, fixedText, StringComparison.Ordinal))
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[OCR Fix] '{line.Text}' -> '{fixedText}'");
-                    }
                     if (string.IsNullOrWhiteSpace(fixedText)) continue;
 
                     line.Text = fixedText;
@@ -302,73 +367,47 @@ namespace Lingo.Services
                 }
 
                 // Calculate median text height among multi-character words
-                var multiCharLines = rawLines.Where(l => l.Text.Length >= 3 && l.Text.Count(char.IsLetterOrDigit) >= 2).ToList();
-                double medianTextH = multiCharLines.Count > 0 
-                    ? multiCharLines.OrderBy(l => l.Height).ElementAt(multiCharLines.Count / 2).Height 
-                    : 16.0;
+                var multiCharHeights = new List<double>(rawLines.Count);
+                foreach (var l in rawLines)
+                {
+                    if (l.Text.Length >= 3 && CountLettersOrDigits(l.Text) >= 2)
+                        multiCharHeights.Add(l.Height);
+                }
+                double medianTextH = 16.0;
+                if (multiCharHeights.Count > 0)
+                {
+                    multiCharHeights.Sort();
+                    medianTextH = multiCharHeights[multiCharHeights.Count / 2];
+                }
 
-                // 2. Strict Filtering of Graphic False Positives & Noise:
-                // Prevents icons/logos (e.g. Blender logo detected as 'O' or 'О') from being recognized as text
-                var validLines = new List<RawOcrLine>();
+                // 2. Strict Filtering of Graphic False Positives & Noise
+                var validLines = new List<RawOcrLine>(rawLines.Count);
                 foreach (var line in rawLines)
                 {
-                    int letterOrDigitCount = line.Text.Count(char.IsLetterOrDigit);
-
-                    // A: Discard lines containing only punctuation or symbols without any letters or digits
+                    int letterOrDigitCount = CountLettersOrDigits(line.Text);
                     if (letterOrDigitCount == 0)
                         continue;
 
-                    // B: Filter graphic icons, logos, and badges misrecognized as single characters
                     if (letterOrDigitCount <= 1 || line.Text.Length <= 1)
                     {
                         char singleChar = line.Text.Trim()[0];
                         bool isCommonIconChar = singleChar is 'O' or 'О' or '0' or 'o' or 'C' or 'с' or 'Q' or 'D' or 'I' or 'l' or '|' or '®' or '©';
 
-                        // Check square/circular aspect ratio
                         double aspect = line.Width / Math.Max(1.0, line.Height);
                         bool isSquareAspect = aspect >= 0.68 && aspect <= 1.45;
+                        bool isAbnormallyTall = line.Height >= 20.0 || (multiCharHeights.Count > 0 && line.Height > medianTextH * 1.45);
 
-                        // Check if height is abnormally large compared to normal text lines
-                        bool isAbnormallyTall = line.Height >= 20.0 || (multiCharLines.Count > 0 && line.Height > medianTextH * 1.45);
-
-                        // If it's a square/circular graphic or abnormally tall icon char, discard it
                         if ((isSquareAspect && line.Height >= 14.0) || (isCommonIconChar && (isSquareAspect || isAbnormallyTall)))
-                        {
                             continue;
-                        }
 
-                        // Isolated 1-char speck check: distance to any other text
-                        double minDistance = double.MaxValue;
-                        foreach (var other in rawLines)
-                        {
-                            if (ReferenceEquals(line, other)) continue;
-                            if (other.Text.Length < 3 && other.Text.Count(char.IsLetterOrDigit) < 2) continue;
-
-                            double dx = Math.Max(0, Math.Max(line.X - (other.X + other.Width), other.X - (line.X + line.Width)));
-                            double dy = Math.Max(0, Math.Max(line.Y - (other.Y + other.Height), other.Y - (line.Y + line.Height)));
-                            double dist = Math.Sqrt(dx * dx + dy * dy);
-                            if (dist < minDistance) minDistance = dist;
-                        }
-
+                        double minDistance = GetMinDistanceToText(line, rawLines);
                         if (minDistance > 45.0)
                             continue;
                     }
 
-                    // C: Discard 2-char noise that is far from any real text block
                     if (line.Text.Length <= 2 && letterOrDigitCount <= 2)
                     {
-                        double minDistance = double.MaxValue;
-                        foreach (var other in rawLines)
-                        {
-                            if (ReferenceEquals(line, other)) continue;
-                            if (other.Text.Length < 3 && other.Text.Count(char.IsLetterOrDigit) < 2) continue;
-
-                            double dx = Math.Max(0, Math.Max(line.X - (other.X + other.Width), other.X - (line.X + line.Width)));
-                            double dy = Math.Max(0, Math.Max(line.Y - (other.Y + other.Height), other.Y - (line.Y + line.Height)));
-                            double dist = Math.Sqrt(dx * dx + dy * dy);
-                            if (dist < minDistance) minDistance = dist;
-                        }
-
+                        double minDistance = GetMinDistanceToText(line, rawLines);
                         if (minDistance > 45.0)
                             continue;
                     }
@@ -376,20 +415,18 @@ namespace Lingo.Services
                     validLines.Add(line);
                 }
 
-                // 3. Line-by-Line Mapping (1 строка = 1 плашка):
-                // Strictly preserves original line positions, indents, and bullet points!
+                // 3. Line-by-Line Mapping
                 validLines.Sort((a, b) => a.Y.CompareTo(b.Y));
 
-                var blocks = new List<OcrTextBlock>();
+                var blocks = new List<OcrTextBlock>(validLines.Count);
                 var fullTextSb = new StringBuilder();
 
                 foreach (var line in validLines)
                 {
                     fullTextSb.AppendLine(line.Text);
 
-                    // Padding to cleanly cover font completely without excessive vertical bleed
-                    double padX = 2.0;
-                    double padY = 0.5;
+                    const double padX = 2.0;
+                    const double padY = 0.5;
 
                     double origX = Math.Max(0, line.X - padX);
                     double origY = Math.Max(0, line.Y - padY);
@@ -429,19 +466,34 @@ namespace Lingo.Services
                     }
                 }
 
-                // 5. Estimate 100% opaque background color and contrasting text color for each line
-                foreach (var block in blocks)
+                // 5. Estimate opaque background color and contrasting text color
+                var data = sourceBitmap.LockBits(
+                    new Rectangle(0, 0, sourceBitmap.Width, sourceBitmap.Height),
+                    ImageLockMode.ReadOnly,
+                    PixelFormat.Format32bppPArgb);
+                try
                 {
-                    var (bgColor, textColor) = EstimateBlockColors(
-                        sourceBitmap, 
-                        (int)block.X, 
-                        (int)block.Y, 
-                        (int)block.Width, 
-                        (int)block.Height
-                    );
+                    unsafe
+                    {
+                        byte* scan0 = (byte*)data.Scan0;
+                        int stride = data.Stride;
+                        int bmpW = sourceBitmap.Width;
+                        int bmpH = sourceBitmap.Height;
 
-                    block.BackgroundColor = bgColor;
-                    block.TextColor = textColor;
+                        foreach (var block in blocks)
+                        {
+                            var (bgColor, textColor) = EstimateBlockColorsFast(
+                                scan0, stride, bmpW, bmpH,
+                                (int)block.X, (int)block.Y, (int)block.Width, (int)block.Height);
+
+                            block.BackgroundColor = bgColor;
+                            block.TextColor = textColor;
+                        }
+                    }
+                }
+                finally
+                {
+                    sourceBitmap.UnlockBits(data);
                 }
 
                 result.Blocks = blocks;
@@ -454,67 +506,65 @@ namespace Lingo.Services
             return result;
         }
 
+        private static int CountLettersOrDigits(string text)
+        {
+            int count = 0;
+            foreach (char c in text)
+            {
+                if (char.IsLetterOrDigit(c)) count++;
+            }
+            return count;
+        }
+
+        private static double GetMinDistanceToText(RawOcrLine line, List<RawOcrLine> rawLines)
+        {
+            double minDistance = double.MaxValue;
+            foreach (var other in rawLines)
+            {
+                if (ReferenceEquals(line, other)) continue;
+                if (other.Text.Length < 3 && CountLettersOrDigits(other.Text) < 2) continue;
+
+                double dx = Math.Max(0, Math.Max(line.X - (other.X + other.Width), other.X - (line.X + line.Width)));
+                double dy = Math.Max(0, Math.Max(line.Y - (other.Y + other.Height), other.Y - (line.Y + line.Height)));
+                double dist = Math.Sqrt(dx * dx + dy * dy);
+                if (dist < minDistance) minDistance = dist;
+            }
+            return minDistance;
+        }
+
         private async Task<(OcrResult? result, string langName, string langCode)> SmartAutoDetectAndRecognizeAsync(Bitmap bitmap, string? preferredLang)
         {
             using var softwareBitmap = await ConvertBitmapToSoftwareBitmapAsync(bitmap);
             if (softwareBitmap == null)
                 return (null, "Русский", "ru");
 
-            // If user explicitly specified a language other than Auto, prioritize it directly!
-            if (!string.IsNullOrWhiteSpace(preferredLang) && 
-                !preferredLang.StartsWith("Авто", StringComparison.OrdinalIgnoreCase) && 
-                !preferredLang.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            bool isAutoLanguage =
+                string.IsNullOrWhiteSpace(preferredLang) ||
+                preferredLang.StartsWith("Авто", StringComparison.OrdinalIgnoreCase) ||
+                preferredLang.Equals("auto", StringComparison.OrdinalIgnoreCase);
+
+            if (!isAutoLanguage)
             {
-                string prefTag = MapToLanguageTag(preferredLang);
-                var directOcr = await RunOcrOnSoftwareBitmapAsync(softwareBitmap, prefTag);
-                if (directOcr != null && directOcr.Lines != null && directOcr.Lines.Count > 0)
-                {
-                    string code = prefTag.Split('-')[0];
-                    return (directOcr, preferredLang, code);
-                }
+                string explicitLanguage = preferredLang!;
+                string prefTag = MapToLanguageTag(explicitLanguage);
+                string code = prefTag.Split('-')[0];
+
+                var directOcr = await RunOcrOnSoftwareBitmapAsync(softwareBitmap, prefTag, allowFallback: false);
+                return (directOcr, explicitLanguage, code);
             }
 
-            var candidateLanguages = new List<(string tag, string name, string code)>
-            {
-                ("ru-RU", "Русский", "ru"),
-                ("en-US", "English", "en"),
-                ("de-DE", "Deutsch (Немецкий)", "de"),
-                ("fr-FR", "Français (Французский)", "fr"),
-                ("es-ES", "Español (Испанский)", "es"),
-                ("zh-Hans-CN", "中文 (Китайский)", "zh")
-            };
+            var (bestResult, bestName, bestCode) = await RunCandidateBatchAsync(softwareBitmap, PrimaryCandidateLanguages);
 
-            OcrResult? bestResult = null;
-            double bestScore = -9999;
-            string bestName = "Русский";
-            string bestCode = "ru";
-
-            foreach (var cand in candidateLanguages)
+            // Only load secondary Latin engines if primary engines recognized zero lines
+            if (bestResult == null)
             {
-                try
+                var (secResult, secName, secCode) = await RunCandidateBatchAsync(softwareBitmap, SecondaryCandidateLanguages);
+                if (secResult != null)
                 {
-                    var ocr = await RunOcrOnSoftwareBitmapAsync(softwareBitmap, cand.tag);
-                    if (ocr != null && ocr.Lines != null && ocr.Lines.Count > 0)
-                    {
-                        string allText = string.Join(" ", ocr.Lines.Select(l => l.Text ?? ""));
-                        double score = EvaluateTextQuality(allText, cand.code);
-
-                        if (!string.IsNullOrWhiteSpace(preferredLang) && 
-                            (preferredLang.Equals(cand.name, StringComparison.OrdinalIgnoreCase) || preferredLang.Equals(cand.code, StringComparison.OrdinalIgnoreCase)))
-                        {
-                            score += 25;
-                        }
-
-                        if (score > bestScore)
-                        {
-                            bestScore = score;
-                            bestResult = ocr;
-                            bestName = cand.name;
-                            bestCode = cand.code;
-                        }
-                    }
+                    bestResult = secResult;
+                    bestName = secName;
+                    bestCode = secCode;
                 }
-                catch { }
             }
 
             if (bestResult == null)
@@ -524,6 +574,66 @@ namespace Lingo.Services
                 {
                     bestResult = profileOcr;
                 }
+            }
+
+            if (bestResult != null && bestResult.Lines != null && bestResult.Lines.Count > 0)
+            {
+                string recognizedText = string.Join(" ", bestResult.Lines.Select(l => l.Text ?? string.Empty));
+                var detection = LanguageDetector.Analyze(recognizedText);
+                if (detection.IsReliable && LanguageDetector.IsSupportedCode(detection.Code))
+                {
+                    bestCode = detection.Code;
+                    bestName = LanguageDetector.GetDisplayName(detection.Code);
+                }
+            }
+
+            return (bestResult, bestName, bestCode);
+        }
+
+        private static async Task<(OcrResult? result, string name, string code)> RunCandidateBatchAsync(
+            SoftwareBitmap softwareBitmap,
+            (string tag, string name, string code)[] candidates)
+        {
+            OcrResult? bestResult = null;
+            double bestScore = -9999;
+            string bestName = "Русский";
+            string bestCode = "ru";
+
+            var candidateTasks = new List<(Task<OcrResult?> Task, string Name, string Code)>(candidates.Length);
+            foreach (var cand in candidates)
+            {
+                var engine = GetExactOcrEngine(cand.tag);
+                if (engine == null)
+                    continue;
+
+                candidateTasks.Add((RunOcrWithEngineAsync(engine, softwareBitmap), cand.name, cand.code));
+            }
+
+            if (candidateTasks.Count == 0)
+                return (null, bestName, bestCode);
+
+            await Task.WhenAll(candidateTasks.Select(t => t.Task));
+
+            foreach (var (task, name, code) in candidateTasks)
+            {
+                try
+                {
+                    var ocr = task.Result;
+                    if (ocr != null && ocr.Lines != null && ocr.Lines.Count > 0)
+                    {
+                        string allText = string.Join(" ", ocr.Lines.Select(l => l.Text ?? ""));
+                        double score = EvaluateTextQuality(allText, code);
+
+                        if (score > bestScore)
+                        {
+                            bestScore = score;
+                            bestResult = ocr;
+                            bestName = name;
+                            bestCode = code;
+                        }
+                    }
+                }
+                catch { }
             }
 
             return (bestResult, bestName, bestCode);
@@ -570,9 +680,7 @@ namespace Lingo.Services
                 }
 
                 if (hasLetter && hasDigit)
-                {
                     wordsWithDigits++;
-                }
             }
 
             int totalLetters = cyrillicCount + latinCount;
@@ -584,16 +692,21 @@ namespace Lingo.Services
             if (targetLangCode == "ru")
             {
                 if (cyrillicCount > 0)
-                    score += cyrillicCount * 30;
-                if (latinCount > cyrillicCount)
+                {
+                    score += cyrillicCount * 40;
+                    score += latinCount * 20;
+                }
+                else if (latinCount > 0)
+                {
                     score -= 200;
+                }
             }
             else if (targetLangCode == "en")
             {
                 if (latinCount > 0)
                     score += latinCount * 20;
                 if (cyrillicCount > 0)
-                    score -= 200;
+                    score -= 300;
             }
 
             return score;
@@ -612,7 +725,8 @@ namespace Lingo.Services
 
             try
             {
-                using var bitmap = new Bitmap(filePath);
+                using var bitmap = ImageHelper.LoadBitmapSafely(filePath);
+                if (bitmap == null) return string.Empty;
                 return await RecognizeBitmapAsync(bitmap, sourceLang);
             }
             catch (Exception ex)
@@ -622,8 +736,69 @@ namespace Lingo.Services
             }
         }
 
+        private static unsafe SoftwareBitmap? ConvertBitmapToSoftwareBitmap(Bitmap bitmap)
+        {
+            try
+            {
+                int w = bitmap.Width;
+                int h = bitmap.Height;
+                var softwareBitmap = new SoftwareBitmap(BitmapPixelFormat.Bgra8, w, h, BitmapAlphaMode.Premultiplied);
+
+                var data = bitmap.LockBits(
+                    new Rectangle(0, 0, w, h),
+                    ImageLockMode.ReadOnly,
+                    PixelFormat.Format32bppPArgb);
+                try
+                {
+                    using var buffer = softwareBitmap.LockBuffer(BitmapBufferAccessMode.Write);
+                    using var reference = buffer.CreateReference();
+                    var planeDesc = buffer.GetPlaneDescription(0);
+
+                    var byteAccess = reference.As<IMemoryBufferByteAccess>();
+                    byteAccess.GetBuffer(out byte* dstBase, out uint capacity);
+
+                    byte* srcBase = (byte*)data.Scan0;
+                    int srcStride = data.Stride;
+                    int dstStride = planeDesc.Stride;
+                    int rowBytes = Math.Min(w * 4, Math.Min(srcStride, dstStride));
+
+                    if (dstStride == srcStride && planeDesc.StartIndex == 0 && (long)dstStride * h <= capacity)
+                    {
+                        Buffer.MemoryCopy(srcBase, dstBase, capacity, (long)dstStride * h);
+                    }
+                    else
+                    {
+                        byte* dstStart = dstBase + planeDesc.StartIndex;
+                        for (int y = 0; y < h; y++)
+                        {
+                            Buffer.MemoryCopy(srcBase + (long)y * srcStride, dstStart + (long)y * dstStride, rowBytes, rowBytes);
+                        }
+                    }
+
+                    return softwareBitmap;
+                }
+                catch
+                {
+                    softwareBitmap.Dispose();
+                    throw;
+                }
+                finally
+                {
+                    bitmap.UnlockBits(data);
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private static async Task<SoftwareBitmap?> ConvertBitmapToSoftwareBitmapAsync(Bitmap bitmap)
         {
+            var direct = ConvertBitmapToSoftwareBitmap(bitmap);
+            if (direct != null)
+                return direct;
+
             try
             {
                 using var ms = new MemoryStream();
@@ -640,11 +815,26 @@ namespace Lingo.Services
             }
         }
 
-        private static async Task<OcrResult?> RunOcrOnSoftwareBitmapAsync(SoftwareBitmap softwareBitmap, string? sourceLang)
+        private static async Task<OcrResult?> RunOcrWithEngineAsync(OcrEngine engine, SoftwareBitmap softwareBitmap)
         {
             try
             {
-                var engine = GetOcrEngine(sourceLang);
+                return await engine.RecognizeAsync(softwareBitmap);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static async Task<OcrResult?> RunOcrOnSoftwareBitmapAsync(
+            SoftwareBitmap softwareBitmap,
+            string? sourceLang,
+            bool allowFallback = true)
+        {
+            try
+            {
+                var engine = allowFallback ? GetOcrEngine(sourceLang) : GetExactOcrEngine(sourceLang);
                 if (engine == null)
                     return null;
 
@@ -656,159 +846,182 @@ namespace Lingo.Services
             }
         }
 
-        private static async Task<OcrResult?> RunOcrInternalAsync(Bitmap bitmap, string? sourceLang)
-        {
-            using var softwareBitmap = await ConvertBitmapToSoftwareBitmapAsync(bitmap);
-            if (softwareBitmap == null) return null;
-            return await RunOcrOnSoftwareBitmapAsync(softwareBitmap, sourceLang);
-        }
-
         private static Bitmap InvertBitmap(Bitmap original)
         {
-            var inverted = new Bitmap(original.Width, original.Height);
+            var inverted = new Bitmap(original.Width, original.Height, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(inverted))
             {
-                var colorMatrix = new ColorMatrix(new float[][]
-                {
-                    new float[] {-1, 0,  0,  0, 0},
-                    new float[] { 0, -1, 0,  0, 0},
-                    new float[] { 0,  0, -1, 0, 0},
-                    new float[] { 0,  0,  0, 1, 0},
-                    new float[] { 1,  1,  1, 0, 1}
-                });
-
                 using var attributes = new ImageAttributes();
-                attributes.SetColorMatrix(colorMatrix);
+                attributes.SetColorMatrix(InvertColorMatrix);
                 g.DrawImage(original, new Rectangle(0, 0, original.Width, original.Height), 0, 0, original.Width, original.Height, GraphicsUnit.Pixel, attributes);
             }
             return inverted;
         }
 
-        private static (WpfColor bg, WpfColor text) EstimateBlockColors(Bitmap bmp, int x, int y, int w, int h)
+        private struct ColorBucket
+        {
+            public int Key;
+            public int Count;
+            public long SumR;
+            public long SumG;
+            public long SumB;
+        }
+
+        private static unsafe (WpfColor bg, WpfColor text) EstimateBlockColorsFast(
+            byte* scan0, int stride, int bmpW, int bmpH, int x, int y, int w, int h)
         {
             try
             {
-                x = Math.Max(0, Math.Min(bmp.Width - 1, x));
-                y = Math.Max(0, Math.Min(bmp.Height - 1, y));
-                w = Math.Max(1, Math.Min(bmp.Width - x, w));
-                h = Math.Max(1, Math.Min(bmp.Height - y, h));
+                x = Math.Max(0, Math.Min(bmpW - 1, x));
+                y = Math.Max(0, Math.Min(bmpH - 1, y));
+                w = Math.Max(1, Math.Min(bmpW - x, w));
+                h = Math.Max(1, Math.Min(bmpH - y, h));
 
-                var sampledColors = new List<Color>();
+                const int MaxBuckets = 48;
+                ColorBucket* buckets = stackalloc ColorBucket[MaxBuckets];
+                int bucketCount = 0;
 
-                // Sample just outside top and bottom edges (pure background)
+                void AddSample(byte r, byte g, byte b)
+                {
+                    int key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+                    for (int i = 0; i < bucketCount; i++)
+                    {
+                        if (buckets[i].Key == key)
+                        {
+                            buckets[i].Count++;
+                            buckets[i].SumR += r;
+                            buckets[i].SumG += g;
+                            buckets[i].SumB += b;
+                            return;
+                        }
+                    }
+
+                    if (bucketCount < MaxBuckets)
+                    {
+                        buckets[bucketCount++] = new ColorBucket
+                        {
+                            Key = key,
+                            Count = 1,
+                            SumR = r,
+                            SumG = g,
+                            SumB = b
+                        };
+                    }
+                }
+
                 int sampleTopY = Math.Max(0, y - 1);
-                int sampleBottomY = Math.Min(bmp.Height - 1, y + h);
-
+                int sampleBottomY = Math.Min(bmpH - 1, y + h);
                 int stepX = Math.Max(1, w / 24);
+                byte* rowTop = scan0 + sampleTopY * stride;
+                byte* rowBot = scan0 + sampleBottomY * stride;
+
                 for (int px = x; px < x + w; px += stepX)
                 {
-                    if (px < bmp.Width)
+                    if (px < bmpW)
                     {
-                        sampledColors.Add(bmp.GetPixel(px, sampleTopY));
-                        sampledColors.Add(bmp.GetPixel(px, sampleBottomY));
+                        byte* pTop = rowTop + px * 4;
+                        AddSample(pTop[2], pTop[1], pTop[0]);
+
+                        byte* pBottom = rowBot + px * 4;
+                        AddSample(pBottom[2], pBottom[1], pBottom[0]);
                     }
                 }
 
-                // Sample just outside left and right edges
                 int sampleLeftX = Math.Max(0, x - 1);
-                int sampleRightX = Math.Min(bmp.Width - 1, x + w);
+                int sampleRightX = Math.Min(bmpW - 1, x + w);
                 int stepY = Math.Max(1, h / 8);
+
                 for (int py = y; py < y + h; py += stepY)
                 {
-                    if (py < bmp.Height)
+                    if (py < bmpH)
                     {
-                        sampledColors.Add(bmp.GetPixel(sampleLeftX, py));
-                        sampledColors.Add(bmp.GetPixel(sampleRightX, py));
+                        byte* row = scan0 + py * stride;
+                        byte* pLeft = row + sampleLeftX * 4;
+                        AddSample(pLeft[2], pLeft[1], pLeft[0]);
+
+                        byte* pRight = row + sampleRightX * 4;
+                        AddSample(pRight[2], pRight[1], pRight[0]);
                     }
                 }
 
-                if (sampledColors.Count > 0)
+                if (bucketCount > 0)
                 {
-                    // Dominant Color Clustering / Mode Histogram (Bucket by 16 units)
-                    // Eliminates muddy gray blending by filtering out outlier border/icon pixels
-                    var buckets = new Dictionary<int, List<Color>>();
-                    foreach (var col in sampledColors)
+                    int bestIdx = 0;
+                    for (int i = 1; i < bucketCount; i++)
                     {
-                        int rKey = (col.R / 16) * 16;
-                        int gKey = (col.G / 16) * 16;
-                        int bKey = (col.B / 16) * 16;
-                        int key = (rKey << 16) | (gKey << 8) | bKey;
-
-                        if (!buckets.TryGetValue(key, out var list))
-                        {
-                            list = new List<Color>();
-                            buckets[key] = list;
-                        }
-                        list.Add(col);
+                        if (buckets[i].Count > buckets[bestIdx].Count)
+                            bestIdx = i;
                     }
 
-                    // Select the most dominant background cluster
-                    var dominantCluster = buckets.OrderByDescending(b => b.Value.Count).First().Value;
-
-                    long sumR = 0, sumG = 0, sumB = 0;
-                    foreach (var col in dominantCluster)
-                    {
-                        sumR += col.R;
-                        sumG += col.G;
-                        sumB += col.B;
-                    }
-
-                    byte avgR = (byte)(sumR / dominantCluster.Count);
-                    byte avgG = (byte)(sumG / dominantCluster.Count);
-                    byte avgB = (byte)(sumB / dominantCluster.Count);
+                    int domCount = buckets[bestIdx].Count;
+                    byte avgR = (byte)(buckets[bestIdx].SumR / domCount);
+                    byte avgG = (byte)(buckets[bestIdx].SumG / domCount);
+                    byte avgB = (byte)(buckets[bestIdx].SumB / domCount);
 
                     double luminance = (0.299 * avgR + 0.587 * avgG + 0.114 * avgB) / 255.0;
                     WpfColor bgColor = WpfColor.FromRgb(avgR, avgG, avgB);
 
-                    // Sample interior pixels to extract true foreground font color
-                    var fgColors = new List<Color>();
+                    // Zero-allocation foreground text color estimation (high-contrast pass + general contrast fallback)
+                    long highFgR = 0, highFgG = 0, highFgB = 0;
+                    int highFgCount = 0;
+                    long allFgR = 0, allFgG = 0, allFgB = 0;
+                    int allFgCount = 0;
+
                     int sampleStepX = Math.Max(1, w / 60);
                     int sampleStepY = Math.Max(1, h / 12);
 
                     for (int py = y + 1; py < y + h - 1; py += sampleStepY)
                     {
+                        byte* row = scan0 + py * stride;
                         for (int px = x + 1; px < x + w - 1; px += sampleStepX)
                         {
-                            if (px < bmp.Width && py < bmp.Height)
+                            if (px < bmpW && py < bmpH)
                             {
-                                var pix = bmp.GetPixel(px, py);
-                                int dR = pix.R - avgR;
-                                int dG = pix.G - avgG;
-                                int dB = pix.B - avgB;
-                                double dist = Math.Sqrt(dR * dR + dG * dG + dB * dB);
+                                byte* p = row + px * 4;
+                                byte b = p[0];
+                                byte g = p[1];
+                                byte r = p[2];
+                                int dR = r - avgR;
+                                int dG = g - avgG;
+                                int dB = b - avgB;
+                                int distSq = dR * dR + dG * dG + dB * dB;
 
-                                // If pixel stands out from background significantly, it's text
-                                if (dist > 36.0)
+                                if (distSq > 1296) // > 36^2
                                 {
-                                    fgColors.Add(pix);
+                                    allFgR += r;
+                                    allFgG += g;
+                                    allFgB += b;
+                                    allFgCount++;
+
+                                    if (distSq > 4900) // > 70^2 (core glyph stroke)
+                                    {
+                                        highFgR += r;
+                                        highFgG += g;
+                                        highFgB += b;
+                                        highFgCount++;
+                                    }
                                 }
                             }
                         }
                     }
 
                     WpfColor textColor;
-                    if (fgColors.Count >= 4)
+                    if (allFgCount >= 4)
                     {
-                        // Sort foreground pixels by contrast against background (extract core stroke color)
-                        var topFg = fgColors.OrderByDescending(c => {
-                            int dR = c.R - avgR;
-                            int dG = c.G - avgG;
-                            int dB = c.B - avgB;
-                            return dR * dR + dG * dG + dB * dB;
-                        }).Take(Math.Max(3, fgColors.Count / 2)).ToList();
-
-                        long fgR = 0, fgG = 0, fgB = 0;
-                        foreach (var col in topFg)
+                        byte textR, textG, textB;
+                        if (highFgCount >= 3)
                         {
-                            fgR += col.R;
-                            fgG += col.G;
-                            fgB += col.B;
+                            textR = (byte)(highFgR / highFgCount);
+                            textG = (byte)(highFgG / highFgCount);
+                            textB = (byte)(highFgB / highFgCount);
                         }
-                        byte textR = (byte)(fgR / topFg.Count);
-                        byte textG = (byte)(fgG / topFg.Count);
-                        byte textB = (byte)(fgB / topFg.Count);
+                        else
+                        {
+                            textR = (byte)(allFgR / allFgCount);
+                            textG = (byte)(allFgG / allFgCount);
+                            textB = (byte)(allFgB / allFgCount);
+                        }
 
-                        // Ensure sufficient contrast against background
                         double textLum = (0.299 * textR + 0.587 * textG + 0.114 * textB) / 255.0;
                         if (luminance < 0.45 && textLum < 0.45)
                         {
@@ -832,50 +1045,83 @@ namespace Lingo.Services
             return (WpfColor.FromRgb(24, 24, 24), WpfColor.FromRgb(250, 250, 250));
         }
 
+        private static OcrEngine? GetExactOcrEngine(string? langName)
+        {
+            if (string.IsNullOrWhiteSpace(langName) || langName.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            string key = langName.Trim();
+            return ExactEngineCache.GetOrAdd(key, k =>
+            {
+                try
+                {
+                    string tag = MapToLanguageTag(k);
+                    var targetLang = new Language(tag);
+
+                    if (OcrEngine.IsLanguageSupported(targetLang))
+                        return OcrEngine.TryCreateFromLanguage(targetLang);
+
+                    string prefix = tag.Split('-')[0];
+                    var availableMatch = OcrEngine.AvailableRecognizerLanguages
+                        .FirstOrDefault(l => l.LanguageTag.Equals(tag, StringComparison.OrdinalIgnoreCase) ||
+                                             l.LanguageTag.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
+                                             l.LanguageTag.StartsWith(prefix + "-", StringComparison.OrdinalIgnoreCase));
+
+                    if (availableMatch != null)
+                        return OcrEngine.TryCreateFromLanguage(availableMatch);
+                }
+                catch { }
+
+                return null;
+            });
+        }
+
         private static OcrEngine? GetOcrEngine(string? langName)
         {
-            try
+            string key = string.IsNullOrWhiteSpace(langName) ? "auto" : langName.Trim();
+            return FallbackEngineCache.GetOrAdd(key, k =>
             {
-                if (string.IsNullOrWhiteSpace(langName) || langName.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    var prof = OcrEngine.TryCreateFromUserProfileLanguages();
-                    if (prof != null) return prof;
-                    var firstLang = OcrEngine.AvailableRecognizerLanguages.FirstOrDefault();
-                    if (firstLang != null) return OcrEngine.TryCreateFromLanguage(firstLang);
-                    return null;
+                    if (k.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var prof = OcrEngine.TryCreateFromUserProfileLanguages();
+                        if (prof != null) return prof;
+                        var firstLang = OcrEngine.AvailableRecognizerLanguages.FirstOrDefault();
+                        if (firstLang != null) return OcrEngine.TryCreateFromLanguage(firstLang);
+                        return null;
+                    }
+
+                    string tag = MapToLanguageTag(k);
+
+                    var targetLang = new Language(tag);
+                    if (OcrEngine.IsLanguageSupported(targetLang))
+                    {
+                        var engine = OcrEngine.TryCreateFromLanguage(targetLang);
+                        if (engine != null) return engine;
+                    }
+
+                    string prefix = tag.Split('-')[0];
+                    var availableMatch = OcrEngine.AvailableRecognizerLanguages
+                        .FirstOrDefault(l => l.LanguageTag.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+
+                    if (availableMatch != null)
+                    {
+                        var engine = OcrEngine.TryCreateFromLanguage(availableMatch);
+                        if (engine != null) return engine;
+                    }
+
+                    var profileEngine = OcrEngine.TryCreateFromUserProfileLanguages();
+                    if (profileEngine != null) return profileEngine;
+
+                    var first = OcrEngine.AvailableRecognizerLanguages.FirstOrDefault();
+                    if (first != null)
+                        return OcrEngine.TryCreateFromLanguage(first);
                 }
+                catch { }
 
-                string tag = MapToLanguageTag(langName);
-
-                var targetLang = new Language(tag);
-                if (OcrEngine.IsLanguageSupported(targetLang))
-                {
-                    var engine = OcrEngine.TryCreateFromLanguage(targetLang);
-                    if (engine != null) return engine;
-                }
-
-                string prefix = tag.Split('-')[0];
-                var availableMatch = OcrEngine.AvailableRecognizerLanguages
-                    .FirstOrDefault(l => l.LanguageTag.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-
-                if (availableMatch != null)
-                {
-                    var engine = OcrEngine.TryCreateFromLanguage(availableMatch);
-                    if (engine != null) return engine;
-                }
-
-                var profileEngine = OcrEngine.TryCreateFromUserProfileLanguages();
-                if (profileEngine != null) return profileEngine;
-
-                var first = OcrEngine.AvailableRecognizerLanguages.FirstOrDefault();
-                if (first != null)
-                {
-                    return OcrEngine.TryCreateFromLanguage(first);
-                }
-            }
-            catch { }
-
-            return null;
+                return null;
+            });
         }
 
         private static string MapToLanguageTag(string? langName)
@@ -883,8 +1129,19 @@ namespace Lingo.Services
             if (string.IsNullOrWhiteSpace(langName))
                 return "ru-RU";
 
-            if (LanguageTagMap.TryGetValue(langName.Trim(), out var tag))
+            string trimmedName = langName.Trim();
+
+            if (trimmedName.Contains('-'))
+                return trimmedName;
+
+            if (LanguageTagMap.TryGetValue(trimmedName, out var tag))
                 return tag;
+
+            if (LanguageDetector.IsSupportedCode(trimmedName) &&
+                LanguageTagMap.TryGetValue(LanguageDetector.GetDisplayName(trimmedName), out var codeTag))
+            {
+                return codeTag;
+            }
 
             int idx = langName.IndexOf(" (");
             if (idx > 0)

@@ -79,8 +79,12 @@ namespace Lingo.Services
                 UnregisterHotKey(_windowHandle, HOTKEY_ID_SNIP);
                 UnregisterHotKey(_windowHandle, HOTKEY_ID_QUICK);
                 _source?.RemoveHook(HwndHook);
+                _source = null;
                 _windowHandle = IntPtr.Zero;
             }
+            HotkeyPressed = null;
+            SnipHotkeyPressed = null;
+            QuickHotkeyPressed = null;
         }
     }
 }

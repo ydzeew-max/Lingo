@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -16,7 +16,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Lingo.Models;
 using Lingo.Services;
-using MaterialDesignThemes.Wpf;
+using Lingo.Controls;
 using WpfClipboard = System.Windows.Clipboard;
 using WpfComboBox = System.Windows.Controls.ComboBox;
 using WpfPoint = System.Windows.Point;
@@ -76,11 +76,25 @@ namespace Lingo
             "Nederlands (Нидерландский)"
         };
 
-        private Bitmap _currentBitmap;
+        private static readonly SolidColorBrush ToggleBgOnBrush = CreateFrozenBrush(WpfColor.FromRgb(55, 55, 55));
+        private static readonly SolidColorBrush ToggleFgOnBrush = CreateFrozenBrush(WpfColor.FromRgb(255, 255, 255));
+        private static readonly SolidColorBrush ToggleBgOffBrush = CreateFrozenBrush(WpfColor.FromRgb(35, 35, 35));
+        private static readonly SolidColorBrush EmeraldBrush = CreateFrozenBrush(WpfColor.FromRgb(52, 211, 153));
+        private static readonly System.Windows.Media.FontFamily OverlayFontFamily = new("Segoe UI Variable Text, Segoe UI, -apple-system, BlinkMacSystemFont, Roboto, Helvetica Neue, Arial, sans-serif");
+
+        private static SolidColorBrush CreateFrozenBrush(WpfColor color)
+        {
+            var b = new SolidColorBrush(color);
+            b.Freeze();
+            return b;
+        }
+
+        private Bitmap? _currentBitmap;
         private OcrVisualResult? _visualResult;
         private readonly OcrService _ocrService = new();
         private readonly TextToSpeechService _tts = new();
         private CancellationTokenSource? _cts;
+        private DispatcherTimer? _checkmarkTimer;
         private bool _isInitializing = true;
         private bool _isTranslatedMode = true;
 
@@ -171,13 +185,18 @@ namespace Lingo
                                 _tts.Stop();
                                 _cts?.Cancel();
                                 _cts?.Dispose();
+                                _cts = null;
 
                                 _currentBitmap?.Dispose();
+                                _currentBitmap = null;
                                 _visualResult?.Dispose();
                                 _visualResult = null;
                                 _currentBitmap = loadedBmp;
 
-                                DisplayImage(_currentBitmap);
+                                if (_currentBitmap != null)
+            {
+                DisplayImage(_currentBitmap);
+            }
                                 StartRecognitionAndTranslation();
                                 e.Handled = true;
                             }
@@ -206,8 +225,10 @@ namespace Lingo
 
             // Auto-size window to fit image comfortably up to screen bounds
             var workArea = SystemParameters.WorkArea;
-            double targetWinW = Math.Min(workArea.Width * 0.90, Math.Max(MinWidth, _currentBitmap.Width + 60));
-            double targetWinH = Math.Min(workArea.Height * 0.90, Math.Max(MinHeight, _currentBitmap.Height + 130));
+            int imgW = _currentBitmap?.Width ?? 800;
+            int imgH = _currentBitmap?.Height ?? 600;
+            double targetWinW = Math.Min(workArea.Width * 0.90, Math.Max(MinWidth, imgW + 60));
+            double targetWinH = Math.Min(workArea.Height * 0.90, Math.Max(MinHeight, imgH + 130));
             Width = targetWinW;
             Height = targetWinH;
 
@@ -232,7 +253,10 @@ namespace Lingo
                 }
             }
 
-            DisplayImage(_currentBitmap);
+            if (_currentBitmap != null)
+            {
+                DisplayImage(_currentBitmap);
+            }
 
             _isInitializing = false;
             StartRecognitionAndTranslation();
@@ -284,10 +308,29 @@ namespace Lingo
             _cts?.Cancel();
             _cts?.Dispose();
             _cts = null;
+
+            _checkmarkTimer?.Stop();
+            _checkmarkTimer = null;
+
+            _tts.SpeechStarted -= Tts_SpeechStarted;
+            _tts.SpeechFinished -= Tts_SpeechFinished;
             _tts.Dispose();
+
+            Loaded -= Window_Loaded;
+            Closed -= Window_Closed;
+            KeyDown -= ImageTranslateWindow_KeyDown;
+            PreviewDragOver -= ImageTranslateWindow_PreviewDragOver;
+            PreviewDrop -= ImageTranslateWindow_PreviewDrop;
+
             _visualResult?.Dispose();
             _visualResult = null;
+
             _currentBitmap?.Dispose();
+            _currentBitmap = null;
+
+            MainImageDisplay.Source = null;
+            OverlayCanvas.Children.Clear();
+
             MemoryOptimizer.TrimMemory();
         }
 
@@ -545,249 +588,338 @@ namespace Lingo
             double imgW = _currentBitmap != null ? _currentBitmap.Width : 1920.0;
             double imgH = _currentBitmap != null ? _currentBitmap.Height : 1080.0;
 
-            int blockIndex = 0;
-            foreach (var block in blocks)
+            BitmapData? bmpData = null;
+            if (_currentBitmap != null)
             {
-                if (string.IsNullOrWhiteSpace(block.TranslatedText))
-                    continue;
-
-                // Strict coordinate clamping within image bounds
-                double origX = Math.Max(0.0, Math.Min(imgW - 10.0, block.X));
-                double origY = Math.Max(0.0, Math.Min(imgH - 10.0, block.Y));
-
-                double maxAvailableW = Math.Max(10.0, imgW - origX - 4.0);
-                double maxAvailableH = Math.Max(10.0, imgH - origY);
-
-                // Smart Horizontal Expansion: allow box to expand into unused space on the right
-                double nextBlockX = imgW - 8.0;
-                foreach (var other in blocks)
+                try
                 {
-                    if (!ReferenceEquals(block, other) && other.X > origX + 12.0 && Math.Abs(other.Y - origY) < Math.Max(block.Height, other.Height) * 0.75)
-                    {
-                        nextBlockX = Math.Min(nextBlockX, other.X - 8.0);
-                    }
+                    bmpData = _currentBitmap.LockBits(
+                        new Rectangle(0, 0, _currentBitmap.Width, _currentBitmap.Height),
+                        ImageLockMode.ReadOnly,
+                        System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                 }
+                catch { bmpData = null; }
+            }
 
-                double availWidthToNext = Math.Max(block.Width, nextBlockX - origX);
-                double lenRatio = (double)block.TranslatedText.Length / Math.Max(1, block.OriginalText.Length);
-                double desiredW = block.Width * Math.Max(1.0, Math.Min(2.4, lenRatio * 1.15));
-                double blockW = Math.Max(10.0, Math.Min(availWidthToNext, desiredW));
-                blockW = Math.Min(maxAvailableW, blockW);
-                double blockH = Math.Max(10.0, Math.Min(maxAvailableH, block.Height));
-
-                // Pixel-accurate background reconstruction (supports gradients, shading, and solid colors)
-                var bgBrush = CreateReconstructedBackgroundBrush(
-                    _currentBitmap, 
-                    (int)origX, (int)origY, (int)blockW, (int)blockH, 
-                    block.BackgroundColor, 
-                    out _);
-
-                var blockBorder = new Border
+            try
+            {
+                int blockIndex = 0;
+                foreach (var block in blocks)
                 {
-                    Width = blockW,
-                    Height = blockH,
-                    MaxWidth = maxAvailableW,
-                    MaxHeight = maxAvailableH,
-                    Background = bgBrush,
-                    CornerRadius = new CornerRadius(0),
-                    BorderThickness = new Thickness(0),
-                    Cursor = WpfCursors.Hand,
-                    ClipToBounds = true,
-                    Opacity = 0.0
-                };
+                    if (string.IsNullOrWhiteSpace(block.TranslatedText))
+                        continue;
 
-                // Click on block: Left-click copies, Right-click speaks line
-                string copyText = block.TranslatedText;
-                blockBorder.ToolTip = "ЛКМ — скопировать, ПКМ — озвучить строку";
-                blockBorder.MouseLeftButtonUp += (s, e) =>
-                {
-                    try
+                    // Strict coordinate clamping within image bounds
+                    double origX = Math.Max(0.0, Math.Min(imgW - 10.0, block.X));
+                    double origY = Math.Max(0.0, Math.Min(imgH - 10.0, block.Y));
+
+                    double maxAvailableW = Math.Max(10.0, imgW - origX - 4.0);
+                    double maxAvailableH = Math.Max(10.0, imgH - origY);
+
+                    // Smart Horizontal Expansion: allow box to expand into unused space on the right
+                    double nextBlockX = imgW - 8.0;
+                    foreach (var other in blocks)
                     {
-                        WpfClipboard.SetText(copyText);
-                        var flash = new DoubleAnimation(0.4, 1.0, TimeSpan.FromMilliseconds(160));
-                        blockBorder.BeginAnimation(OpacityProperty, flash);
+                        if (!ReferenceEquals(block, other) && other.X > origX + 12.0 && Math.Abs(other.Y - origY) < Math.Max(block.Height, other.Height) * 0.75)
+                        {
+                            nextBlockX = Math.Min(nextBlockX, other.X - 8.0);
+                        }
                     }
-                    catch { }
-                };
 
-                blockBorder.MouseRightButtonUp += (s, e) =>
+                    double availWidthToNext = Math.Max(block.Width, nextBlockX - origX);
+                    double lenRatio = (double)block.TranslatedText.Length / Math.Max(1, block.OriginalText.Length);
+                    double desiredW = block.Width * Math.Max(1.0, Math.Min(2.4, lenRatio * 1.15));
+                    double blockW = Math.Max(10.0, Math.Min(availWidthToNext, desiredW));
+                    blockW = Math.Min(maxAvailableW, blockW);
+                    double blockH = Math.Max(10.0, Math.Min(maxAvailableH, block.Height));
+
+                    // Pixel-accurate background reconstruction (fast SolidColorBrush for uniform backgrounds, Coons Patch only for gradients)
+                    var bgBrush = CreateReconstructedBackgroundBrush(
+                        bmpData,
+                        (int)imgW, (int)imgH,
+                        (int)origX, (int)origY, (int)blockW, (int)blockH,
+                        block.BackgroundColor,
+                        out _);
+
+                    var blockBorder = new Border
+                    {
+                        Width = blockW,
+                        Height = blockH,
+                        MaxWidth = maxAvailableW,
+                        MaxHeight = maxAvailableH,
+                        Background = bgBrush,
+                        CornerRadius = new CornerRadius(0),
+                        BorderThickness = new Thickness(0),
+                        Cursor = WpfCursors.Hand,
+                        ClipToBounds = true,
+                        Opacity = 0.0
+                    };
+
+                    // Click on block: Left-click copies, Right-click speaks line
+                    string copyText = block.TranslatedText;
+                    blockBorder.ToolTip = "ЛКМ — скопировать, ПКМ — озвучить строку";
+                    blockBorder.MouseLeftButtonUp += (s, e) =>
+                    {
+                        try
+                        {
+                            WpfClipboard.SetText(copyText);
+                            var flash = new DoubleAnimation(0.4, 1.0, TimeSpan.FromMilliseconds(160));
+                            blockBorder.BeginAnimation(OpacityProperty, flash);
+                        }
+                        catch { }
+                    };
+
+                    blockBorder.MouseRightButtonUp += (s, e) =>
+                    {
+                        string targetLang = TargetLangCombo.SelectedItem as string ?? "Русский";
+                        _tts.ToggleSpeak(copyText, targetLang, $"block_{origY}");
+                    };
+
+                    // Viewbox with Left alignment strictly preserves line indents and scaling
+                    var viewbox = new Viewbox
+                    {
+                        Stretch = Stretch.Uniform,
+                        StretchDirection = StretchDirection.DownOnly,
+                        HorizontalAlignment = WpfHorizontalAlignment.Left,
+                        VerticalAlignment = WpfVerticalAlignment.Center,
+                        MaxWidth = blockW,
+                        MaxHeight = blockH,
+                        Margin = new Thickness(1, 0, 1, 0)
+                    };
+
+                    double targetFontSize = Math.Max(10.5, Math.Min(22.0, blockH * 0.74));
+
+                    var textBlock = new TextBlock
+                    {
+                        Text = block.TranslatedText,
+                        Foreground = CreateFrozenBrush(block.TextColor),
+                        FontFamily = OverlayFontFamily,
+                        FontWeight = FontWeights.SemiBold,
+                        FontSize = targetFontSize,
+                        TextAlignment = WpfTextAlignment.Left,
+                        TextWrapping = TextWrapping.NoWrap
+                    };
+
+                    viewbox.Child = textBlock;
+                    blockBorder.Child = viewbox;
+
+                    Canvas.SetLeft(blockBorder, origX);
+                    Canvas.SetTop(blockBorder, origY);
+
+                    OverlayCanvas.Children.Add(blockBorder);
+
+                    var fadeAnim = new DoubleAnimation
+                    {
+                        From = 0.0,
+                        To = 1.0,
+                        Duration = TimeSpan.FromMilliseconds(160),
+                        BeginTime = TimeSpan.FromMilliseconds(Math.Min(250, blockIndex * 6)),
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                    };
+
+                    blockBorder.BeginAnimation(OpacityProperty, fadeAnim);
+                    blockIndex++;
+                }
+            }
+            finally
+            {
+                if (bmpData != null && _currentBitmap != null)
                 {
-                    string targetLang = TargetLangCombo.SelectedItem as string ?? "Русский";
-                    _tts.ToggleSpeak(copyText, targetLang, $"block_{origY}");
-                };
-
-                // Viewbox with Left alignment strictly preserves line indents and scaling
-                var viewbox = new Viewbox
-                {
-                    Stretch = Stretch.Uniform,
-                    StretchDirection = StretchDirection.DownOnly,
-                    HorizontalAlignment = WpfHorizontalAlignment.Left,
-                    VerticalAlignment = WpfVerticalAlignment.Center,
-                    MaxWidth = blockW,
-                    MaxHeight = blockH,
-                    Margin = new Thickness(1, 0, 1, 0)
-                };
-
-                // Dynamic font calculation with high legibility
-                double targetFontSize = Math.Max(10.5, Math.Min(22.0, blockH * 0.74));
-
-                var textBlock = new TextBlock
-                {
-                    Text = block.TranslatedText,
-                    Foreground = new SolidColorBrush(block.TextColor),
-                    FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI, -apple-system, BlinkMacSystemFont, Roboto, Helvetica Neue, Arial, sans-serif"),
-                    FontWeight = FontWeights.SemiBold,
-                    FontSize = targetFontSize,
-                    TextAlignment = WpfTextAlignment.Left,
-                    TextWrapping = TextWrapping.NoWrap
-                };
-
-                viewbox.Child = textBlock;
-                blockBorder.Child = viewbox;
-
-                Canvas.SetLeft(blockBorder, origX);
-                Canvas.SetTop(blockBorder, origY);
-
-                OverlayCanvas.Children.Add(blockBorder);
-
-                // Smooth cascade fade in
-                var fadeAnim = new DoubleAnimation
-                {
-                    From = 0.0,
-                    To = 1.0,
-                    Duration = TimeSpan.FromMilliseconds(160),
-                    BeginTime = TimeSpan.FromMilliseconds(Math.Min(250, blockIndex * 6)),
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-                };
-
-                blockBorder.BeginAnimation(OpacityProperty, fadeAnim);
-                blockIndex++;
+                    _currentBitmap.UnlockBits(bmpData);
+                }
             }
 
             UpdateViewMode();
         }
 
-        private System.Windows.Media.Brush CreateReconstructedBackgroundBrush(
-            Bitmap? sourceBmp, 
-            int blockX, int blockY, int blockW, int blockH, 
-            WpfColor fallbackColor, 
+        private unsafe System.Windows.Media.Brush CreateReconstructedBackgroundBrush(
+            BitmapData? bmpData,
+            int imgW, int imgH,
+            int blockX, int blockY, int blockW, int blockH,
+            WpfColor fallbackColor,
             out WpfColor recommendedTextColor)
         {
-            recommendedTextColor = (fallbackColor.R * 0.299 + fallbackColor.G * 0.587 + fallbackColor.B * 0.114 > 132) 
-                ? WpfColor.FromRgb(15, 15, 15) 
+            recommendedTextColor = (fallbackColor.R * 0.299 + fallbackColor.G * 0.587 + fallbackColor.B * 0.114 > 132)
+                ? WpfColor.FromRgb(15, 15, 15)
                 : WpfColor.FromRgb(250, 250, 250);
 
-            if (sourceBmp == null || blockW < 4 || blockH < 4)
+            if (bmpData == null || blockW < 4 || blockH < 4)
             {
-                return new SolidColorBrush(fallbackColor);
+                return CreateFrozenBrush(fallbackColor);
             }
 
             try
             {
-                int imgW = sourceBmp.Width;
-                int imgH = sourceBmp.Height;
+                byte* scan0 = (byte*)bmpData.Scan0;
+                int stride = bmpData.Stride;
 
                 int sampleTopY = Math.Max(0, blockY - 2);
                 int sampleBotY = Math.Min(imgH - 1, blockY + blockH + 1);
                 int sampleLeftX = Math.Max(0, blockX - 2);
                 int sampleRightX = Math.Min(imgW - 1, blockX + blockW + 1);
 
-                // Sample edge pixels
-                int[] topRow = new int[blockW];
-                int[] botRow = new int[blockW];
-                for (int x = 0; x < blockW; x++)
+                byte* topRowPtr = scan0 + sampleTopY * stride;
+                byte* botRowPtr = scan0 + sampleBotY * stride;
+
+                int minR = 255, minG = 255, minB = 255;
+                int maxR = 0, maxG = 0, maxB = 0;
+                long sumR = 0, sumG = 0, sumB = 0;
+                int sampleCount = 0;
+
+                void TrackSample(byte r, byte g, byte b)
                 {
-                    int px = Math.Clamp(blockX + x, 0, imgW - 1);
-                    topRow[x] = sourceBmp.GetPixel(px, sampleTopY).ToArgb();
-                    botRow[x] = sourceBmp.GetPixel(px, sampleBotY).ToArgb();
+                    if (r < minR) minR = r; if (r > maxR) maxR = r;
+                    if (g < minG) minG = g; if (g > maxG) maxG = g;
+                    if (b < minB) minB = b; if (b > maxB) maxB = b;
+                    sumR += r; sumG += g; sumB += b;
+                    sampleCount++;
                 }
 
-                int[] leftCol = new int[blockH];
-                int[] rightCol = new int[blockH];
-                for (int y = 0; y < blockH; y++)
+                // Sample perimeter pixels via direct memory pointer (no GetPixel locks)
+                int[] topRow = System.Buffers.ArrayPool<int>.Shared.Rent(blockW);
+                int[] botRow = System.Buffers.ArrayPool<int>.Shared.Rent(blockW);
+                int[] leftCol = System.Buffers.ArrayPool<int>.Shared.Rent(blockH);
+                int[] rightCol = System.Buffers.ArrayPool<int>.Shared.Rent(blockH);
+
+                try
                 {
-                    int py = Math.Clamp(blockY + y, 0, imgH - 1);
-                    leftCol[y] = sourceBmp.GetPixel(sampleLeftX, py).ToArgb();
-                    rightCol[y] = sourceBmp.GetPixel(sampleRightX, py).ToArgb();
-                }
-
-                int cTL = topRow[0];
-                int cTR = topRow[blockW - 1];
-                int cBL = botRow[0];
-                int cBR = botRow[blockW - 1];
-
-                byte tlR = (byte)(cTL >> 16), tlG = (byte)(cTL >> 8), tlB = (byte)cTL;
-                byte trR = (byte)(cTR >> 16), trG = (byte)(cTR >> 8), trB = (byte)cTR;
-                byte blR = (byte)(cBL >> 16), blG = (byte)(cBL >> 8), blB = (byte)cBL;
-                byte brR = (byte)(cBR >> 16), brG = (byte)(cBR >> 8), brB = (byte)cBR;
-
-                // Bilinear boundary blend (Coons Patch) for pixel-for-pixel gradient & texture match
-                byte[] pixels = new byte[blockW * blockH * 4];
-                int offset = 0;
-                long totalLum = 0;
-
-                for (int y = 0; y < blockH; y++)
-                {
-                    double v = blockH > 1 ? (double)y / (blockH - 1) : 0.5;
-                    double invV = 1.0 - v;
-
-                    int leftPixel = leftCol[y];
-                    int rightPixel = rightCol[y];
-                    byte leftR = (byte)(leftPixel >> 16), leftG = (byte)(leftPixel >> 8), leftB = (byte)leftPixel;
-                    byte rightR = (byte)(rightPixel >> 16), rightG = (byte)(rightPixel >> 8), rightB = (byte)rightPixel;
-
                     for (int x = 0; x < blockW; x++)
                     {
-                        double u = blockW > 1 ? (double)x / (blockW - 1) : 0.5;
-                        double invU = 1.0 - u;
+                        int px = Math.Clamp(blockX + x, 0, imgW - 1);
+                        byte* pTop = topRowPtr + px * 4;
+                        byte* pBot = botRowPtr + px * 4;
 
-                        int topPixel = topRow[x];
-                        int botPixel = botRow[x];
-                        byte topR = (byte)(topPixel >> 16), topG = (byte)(topPixel >> 8), topB = (byte)topPixel;
-                        byte botR = (byte)(botPixel >> 16), botG = (byte)(botPixel >> 8), botB = (byte)botPixel;
+                        topRow[x] = (pTop[2] << 16) | (pTop[1] << 8) | pTop[0];
+                        botRow[x] = (pBot[2] << 16) | (pBot[1] << 8) | pBot[0];
 
-                        double rTB = invV * topR + v * botR;
-                        double gTB = invV * topG + v * botG;
-                        double bTB = invV * topB + v * botB;
+                        TrackSample(pTop[2], pTop[1], pTop[0]);
+                        TrackSample(pBot[2], pBot[1], pBot[0]);
+                    }
 
-                        double rLR = invU * leftR + u * rightR;
-                        double gLR = invU * leftG + u * rightG;
-                        double bLR = invU * leftB + u * rightB;
+                    for (int y = 0; y < blockH; y++)
+                    {
+                        int py = Math.Clamp(blockY + y, 0, imgH - 1);
+                        byte* rowPtr = scan0 + py * stride;
+                        byte* pLeft = rowPtr + sampleLeftX * 4;
+                        byte* pRight = rowPtr + sampleRightX * 4;
 
-                        double rCorner = invU * invV * tlR + u * invV * trR + invU * v * blR + u * v * brR;
-                        double gCorner = invU * invV * tlG + u * invV * trG + invU * v * blG + u * v * brG;
-                        double bCorner = invU * invV * tlB + u * invV * trB + invU * v * blB + u * v * brB;
+                        leftCol[y] = (pLeft[2] << 16) | (pLeft[1] << 8) | pLeft[0];
+                        rightCol[y] = (pRight[2] << 16) | (pRight[1] << 8) | pRight[0];
 
-                        int r = Math.Clamp((int)Math.Round(rTB + rLR - rCorner), 0, 255);
-                        int g = Math.Clamp((int)Math.Round(gTB + gLR - gCorner), 0, 255);
-                        int b = Math.Clamp((int)Math.Round(bTB + bLR - bCorner), 0, 255);
+                        TrackSample(pLeft[2], pLeft[1], pLeft[0]);
+                        TrackSample(pRight[2], pRight[1], pRight[0]);
+                    }
 
-                        pixels[offset++] = (byte)b;
-                        pixels[offset++] = (byte)g;
-                        pixels[offset++] = (byte)r;
-                        pixels[offset++] = 255;
+                    // Fast path: if perimeter background is solid/uniform, avoid creating BitmapSource & ImageBrush GPU texture!
+                    if ((maxR - minR) <= 14 && (maxG - minG) <= 14 && (maxB - minB) <= 14 && sampleCount > 0)
+                    {
+                        byte avgR = (byte)(sumR / sampleCount);
+                        byte avgG = (byte)(sumG / sampleCount);
+                        byte avgB = (byte)(sumB / sampleCount);
+                        double avgSolidLum = (0.299 * avgR + 0.587 * avgG + 0.114 * avgB) / 255.0;
+                        recommendedTextColor = avgSolidLum > 0.52 ? WpfColor.FromRgb(15, 15, 15) : WpfColor.FromRgb(250, 250, 250);
+                        return CreateFrozenBrush(WpfColor.FromRgb(avgR, avgG, avgB));
+                    }
 
-                        totalLum += (long)(0.299 * r + 0.587 * g + 0.114 * b);
+                    int cTL = topRow[0];
+                    int cTR = topRow[blockW - 1];
+                    int cBL = botRow[0];
+                    int cBR = botRow[blockW - 1];
+
+                    byte tlR = (byte)(cTL >> 16), tlG = (byte)(cTL >> 8), tlB = (byte)cTL;
+                    byte trR = (byte)(cTR >> 16), trG = (byte)(cTR >> 8), trB = (byte)cTR;
+                    byte blR = (byte)(cBL >> 16), blG = (byte)(cBL >> 8), blB = (byte)cBL;
+                    byte brR = (byte)(cBR >> 16), brG = (byte)(cBR >> 8), brB = (byte)cBR;
+
+                    // Bilinear boundary blend (Coons Patch) for gradients/textures
+                    int byteLen = blockW * blockH * 4;
+                    byte[] pixels = byteLen <= 65536
+                        ? System.Buffers.ArrayPool<byte>.Shared.Rent(byteLen)
+                        : new byte[byteLen];
+
+                    try
+                    {
+                        int offset = 0;
+                        long totalLum = 0;
+
+                        for (int y = 0; y < blockH; y++)
+                        {
+                            double v = blockH > 1 ? (double)y / (blockH - 1) : 0.5;
+                            double invV = 1.0 - v;
+
+                            int leftPixel = leftCol[y];
+                            int rightPixel = rightCol[y];
+                            byte leftR = (byte)(leftPixel >> 16), leftG = (byte)(leftPixel >> 8), leftB = (byte)leftPixel;
+                            byte rightR = (byte)(rightPixel >> 16), rightG = (byte)(rightPixel >> 8), rightB = (byte)rightPixel;
+
+                            for (int x = 0; x < blockW; x++)
+                            {
+                                double u = blockW > 1 ? (double)x / (blockW - 1) : 0.5;
+                                double invU = 1.0 - u;
+
+                                int topPixel = topRow[x];
+                                int botPixel = botRow[x];
+                                byte topR = (byte)(topPixel >> 16), topG = (byte)(topPixel >> 8), topB = (byte)topPixel;
+                                byte botR = (byte)(botPixel >> 16), botG = (byte)(botPixel >> 8), botB = (byte)botPixel;
+
+                                double rTB = invV * topR + v * botR;
+                                double gTB = invV * topG + v * botG;
+                                double bTB = invV * topB + v * botB;
+
+                                double rLR = invU * leftR + u * rightR;
+                                double gLR = invU * leftG + u * rightG;
+                                double bLR = invU * leftB + u * rightB;
+
+                                double rCorner = invU * invV * tlR + u * invV * trR + invU * v * blR + u * v * brR;
+                                double gCorner = invU * invV * tlG + u * invV * trG + invU * v * blG + u * v * brG;
+                                double bCorner = invU * invV * tlB + u * invV * trB + invU * v * blB + u * v * brB;
+
+                                int r = Math.Clamp((int)Math.Round(rTB + rLR - rCorner), 0, 255);
+                                int g = Math.Clamp((int)Math.Round(gTB + gLR - gCorner), 0, 255);
+                                int b = Math.Clamp((int)Math.Round(bTB + bLR - bCorner), 0, 255);
+
+                                pixels[offset++] = (byte)b;
+                                pixels[offset++] = (byte)g;
+                                pixels[offset++] = (byte)r;
+                                pixels[offset++] = 255;
+
+                                totalLum += (long)(0.299 * r + 0.587 * g + 0.114 * b);
+                            }
+                        }
+
+                        double avgLum = (double)totalLum / (blockW * blockH * 255.0);
+                        recommendedTextColor = avgLum > 0.52 ? WpfColor.FromRgb(15, 15, 15) : WpfColor.FromRgb(250, 250, 250);
+
+                        var patchSource = BitmapSource.Create(
+                            blockW, blockH,
+                            96, 96,
+                            PixelFormats.Bgr32,
+                            null,
+                            pixels,
+                            blockW * 4);
+                        patchSource.Freeze();
+
+                        var brush = new ImageBrush(patchSource) { Stretch = Stretch.Fill };
+                        brush.Freeze();
+                        return brush;
+                    }
+                    finally
+                    {
+                        if (byteLen <= 65536)
+                            System.Buffers.ArrayPool<byte>.Shared.Return(pixels);
                     }
                 }
-
-                double avgLum = (double)totalLum / (blockW * blockH * 255.0);
-                recommendedTextColor = avgLum > 0.52 ? WpfColor.FromRgb(15, 15, 15) : WpfColor.FromRgb(250, 250, 250);
-
-                var patchSource = BitmapSource.Create(
-                    blockW, blockH,
-                    96, 96,
-                    PixelFormats.Bgr32,
-                    null,
-                    pixels,
-                    blockW * 4);
-                patchSource.Freeze();
-
-                return new ImageBrush(patchSource) { Stretch = Stretch.Fill };
+                finally
+                {
+                    System.Buffers.ArrayPool<int>.Shared.Return(topRow);
+                    System.Buffers.ArrayPool<int>.Shared.Return(botRow);
+                    System.Buffers.ArrayPool<int>.Shared.Return(leftCol);
+                    System.Buffers.ArrayPool<int>.Shared.Return(rightCol);
+                }
             }
             catch
             {
-                return new SolidColorBrush(fallbackColor);
+                return CreateFrozenBrush(fallbackColor);
             }
         }
 
@@ -924,16 +1056,16 @@ namespace Lingo
             if (_isTranslatedMode)
             {
                 OverlayCanvas.Visibility = Visibility.Visible;
-                ToggleModeIcon.Kind = PackIconKind.EyeOutline;
-                ToggleModeBtn.Background = new SolidColorBrush(WpfColor.FromRgb(55, 55, 55));
-                ToggleModeBtn.Foreground = new SolidColorBrush(WpfColor.FromRgb(255, 255, 255));
+                ToggleModeIcon.Kind = AppIconKind.EyeOutline;
+                ToggleModeBtn.Background = ToggleBgOnBrush;
+                ToggleModeBtn.Foreground = ToggleFgOnBrush;
                 ToggleModeBtn.ToolTip = "Скрыть перевод / Показать оригинал (клик)";
             }
             else
             {
                 OverlayCanvas.Visibility = Visibility.Collapsed;
-                ToggleModeIcon.Kind = PackIconKind.EyeOffOutline;
-                ToggleModeBtn.Background = new SolidColorBrush(WpfColor.FromRgb(35, 35, 35));
+                ToggleModeIcon.Kind = AppIconKind.EyeOffOutline;
+                ToggleModeBtn.Background = ToggleBgOffBrush;
                 ToggleModeBtn.Foreground = (SolidColorBrush)FindResource("TextSecondary");
                 ToggleModeBtn.ToolTip = "Показать перевод (клик)";
             }
@@ -951,7 +1083,7 @@ namespace Lingo
             if (TargetLangCombo.SelectedItem is string tgt)
             {
                 App.Settings.CurrentSettings.TargetLanguage = tgt;
-                App.Settings.Save(App.Settings.CurrentSettings);
+                App.Settings.Save(App.Settings.CurrentSettings, syncShellContextMenu: false);
             }
             StartRecognitionAndTranslation();
         }
@@ -962,7 +1094,7 @@ namespace Lingo
             if (EngineCombo.SelectedItem is ComboBoxItem cbi && cbi.Tag != null)
             {
                 App.Settings.CurrentSettings.TranslationApi = cbi.Tag.ToString()!;
-                App.Settings.Save(App.Settings.CurrentSettings);
+                App.Settings.Save(App.Settings.CurrentSettings, syncShellContextMenu: false);
             }
             StartRecognitionAndTranslation();
         }
@@ -995,8 +1127,8 @@ namespace Lingo
         {
             Dispatcher.Invoke(() =>
             {
-                SpeakAllIcon.Kind = PackIconKind.StopCircleOutline;
-                SpeakAllIcon.Foreground = new SolidColorBrush(WpfColor.FromRgb(52, 211, 153)); // Emerald green
+                SpeakAllIcon.Kind = AppIconKind.StopCircleOutline;
+                SpeakAllIcon.Foreground = EmeraldBrush;
                 SpeakAllBtn.ToolTip = "Остановить озвучку (клик)";
             });
         }
@@ -1005,7 +1137,7 @@ namespace Lingo
         {
             Dispatcher.Invoke(() =>
             {
-                SpeakAllIcon.Kind = PackIconKind.VolumeHigh;
+                SpeakAllIcon.Kind = AppIconKind.VolumeHigh;
                 SpeakAllIcon.Foreground = (System.Windows.Media.Brush)FindResource("TextPrimary");
                 SpeakAllBtn.ToolTip = "Озвучить переведенный текст (клик)";
             });
@@ -1052,7 +1184,7 @@ namespace Lingo
                     try
                     {
                         WpfClipboard.SetText(full);
-                        AnimateCheckmark(CopyAllIcon, CopyAllScale, PackIconKind.ContentCopy);
+                        AnimateCheckmark(CopyAllIcon, CopyAllScale, AppIconKind.ContentCopy);
                     }
                     catch { }
                 }
@@ -1073,96 +1205,119 @@ namespace Lingo
 
             try
             {
-                IntPtr hBitmap = _currentBitmap.GetHbitmap();
-                BitmapSource bmpSource;
-                try
+                // Reuse already-created frozen BitmapSource to avoid redundant GDI+ HBitmap allocation
+                BitmapSource? bmpSource = MainImageDisplay.Source as BitmapSource;
+                if (bmpSource == null)
                 {
-                    bmpSource = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(
-                        hBitmap,
-                        IntPtr.Zero,
-                        Int32Rect.Empty,
-                        BitmapSizeOptions.FromEmptyOptions());
+                    IntPtr hBitmap = _currentBitmap.GetHbitmap();
+                    try
+                    {
+                        bmpSource = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(
+                            hBitmap,
+                            IntPtr.Zero,
+                            Int32Rect.Empty,
+                            BitmapSizeOptions.FromEmptyOptions());
+                    }
+                    finally
+                    {
+                        DeleteObject(hBitmap);
+                    }
                 }
-                finally
+
+                BitmapData? bmpData = null;
+                if (_visualResult?.Blocks != null && _isTranslatedMode)
                 {
-                    DeleteObject(hBitmap);
+                    try
+                    {
+                        bmpData = _currentBitmap.LockBits(
+                            new Rectangle(0, 0, origW, origH),
+                            ImageLockMode.ReadOnly,
+                            System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    }
+                    catch { bmpData = null; }
                 }
 
                 var drawingVisual = new DrawingVisual();
-                using (var dc = drawingVisual.RenderOpen())
+                try
                 {
-                    // 1. Draw base image
-                    dc.DrawImage(bmpSource, new Rect(0, 0, origW, origH));
-
-                    // 2. Draw translated overlay blocks
-                    if (_visualResult?.Blocks != null && _isTranslatedMode)
+                    using (var dc = drawingVisual.RenderOpen())
                     {
-                        var typeface = new Typeface(new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI, -apple-system, BlinkMacSystemFont, Roboto, Helvetica Neue, Arial, sans-serif"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
-                        double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+                        dc.DrawImage(bmpSource, new Rect(0, 0, origW, origH));
 
-                        foreach (var block in _visualResult.Blocks)
+                        if (_visualResult?.Blocks != null && _isTranslatedMode)
                         {
-                            if (string.IsNullOrWhiteSpace(block.TranslatedText)) continue;
+                            var typeface = new Typeface(OverlayFontFamily, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+                            double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 
-                            double origX = Math.Max(0.0, Math.Min(origW - 10.0, block.X));
-                            double origY = Math.Max(0.0, Math.Min(origH - 10.0, block.Y));
-
-                            double maxAvailableW = Math.Max(10.0, origW - origX - 4.0);
-                            double nextBlockX = origW - 8.0;
-                            foreach (var other in _visualResult.Blocks)
+                            foreach (var block in _visualResult.Blocks)
                             {
-                                if (!ReferenceEquals(block, other) && other.X > origX + 12.0 && Math.Abs(other.Y - origY) < Math.Max(block.Height, other.Height) * 0.75)
+                                if (string.IsNullOrWhiteSpace(block.TranslatedText)) continue;
+
+                                double origX = Math.Max(0.0, Math.Min(origW - 10.0, block.X));
+                                double origY = Math.Max(0.0, Math.Min(origH - 10.0, block.Y));
+
+                                double maxAvailableW = Math.Max(10.0, origW - origX - 4.0);
+                                double nextBlockX = origW - 8.0;
+                                foreach (var other in _visualResult.Blocks)
                                 {
-                                    nextBlockX = Math.Min(nextBlockX, other.X - 8.0);
+                                    if (!ReferenceEquals(block, other) && other.X > origX + 12.0 && Math.Abs(other.Y - origY) < Math.Max(block.Height, other.Height) * 0.75)
+                                    {
+                                        nextBlockX = Math.Min(nextBlockX, other.X - 8.0);
+                                    }
                                 }
-                            }
 
-                            double availWidthToNext = Math.Max(block.Width, nextBlockX - origX);
-                            double lenRatio = (double)block.TranslatedText.Length / Math.Max(1, block.OriginalText.Length);
-                            double desiredW = block.Width * Math.Max(1.0, Math.Min(2.4, lenRatio * 1.15));
-                            double blockW = Math.Max(10.0, Math.Min(availWidthToNext, desiredW));
-                            blockW = Math.Min(maxAvailableW, blockW);
-                            double blockH = Math.Max(10.0, Math.Min(origH - origY, block.Height));
+                                double availWidthToNext = Math.Max(block.Width, nextBlockX - origX);
+                                double lenRatio = (double)block.TranslatedText.Length / Math.Max(1, block.OriginalText.Length);
+                                double desiredW = block.Width * Math.Max(1.0, Math.Min(2.4, lenRatio * 1.15));
+                                double blockW = Math.Max(10.0, Math.Min(availWidthToNext, desiredW));
+                                blockW = Math.Min(maxAvailableW, blockW);
+                                double blockH = Math.Max(10.0, Math.Min(origH - origY, block.Height));
 
-                            var bgBrush = CreateReconstructedBackgroundBrush(
-                                _currentBitmap,
-                                (int)origX, (int)origY, (int)blockW, (int)blockH,
-                                block.BackgroundColor,
-                                out _);
+                                var bgBrush = CreateReconstructedBackgroundBrush(
+                                    bmpData,
+                                    origW, origH,
+                                    (int)origX, (int)origY, (int)blockW, (int)blockH,
+                                    block.BackgroundColor,
+                                    out _);
 
-                            // Draw reconstructed background patch
-                            dc.DrawRectangle(bgBrush, null, new Rect(origX, origY, blockW, blockH));
+                                dc.DrawRectangle(bgBrush, null, new Rect(origX, origY, blockW, blockH));
 
-                            double targetFontSize = Math.Max(10.5, Math.Min(22.0, blockH * 0.74));
+                                double targetFontSize = Math.Max(10.5, Math.Min(22.0, blockH * 0.74));
+                                var fgBrush = CreateFrozenBrush(block.TextColor);
 
-                            var formattedText = new FormattedText(
-                                block.TranslatedText,
-                                System.Globalization.CultureInfo.CurrentCulture,
-                                System.Windows.FlowDirection.LeftToRight,
-                                typeface,
-                                targetFontSize,
-                                new SolidColorBrush(block.TextColor),
-                                pixelsPerDip);
-
-                            // Fit within block bounds
-                            if (formattedText.Width > blockW)
-                            {
-                                double fontScale = blockW / Math.Max(1.0, formattedText.Width);
-                                targetFontSize = Math.Max(7.0, targetFontSize * fontScale);
-                                formattedText = new FormattedText(
+                                var formattedText = new FormattedText(
                                     block.TranslatedText,
                                     System.Globalization.CultureInfo.CurrentCulture,
                                     System.Windows.FlowDirection.LeftToRight,
                                     typeface,
                                     targetFontSize,
-                                    new SolidColorBrush(block.TextColor),
+                                    fgBrush,
                                     pixelsPerDip);
-                            }
 
-                            double textY = origY + Math.Max(0, (blockH - formattedText.Height) / 2.0);
-                            dc.DrawText(formattedText, new WpfPoint(origX + 1.0, textY));
+                                if (formattedText.Width > blockW)
+                                {
+                                    double fontScale = blockW / Math.Max(1.0, formattedText.Width);
+                                    targetFontSize = Math.Max(7.0, targetFontSize * fontScale);
+                                    formattedText = new FormattedText(
+                                        block.TranslatedText,
+                                        System.Globalization.CultureInfo.CurrentCulture,
+                                        System.Windows.FlowDirection.LeftToRight,
+                                        typeface,
+                                        targetFontSize,
+                                        fgBrush,
+                                        pixelsPerDip);
+                                }
+
+                                double textY = origY + Math.Max(0, (blockH - formattedText.Height) / 2.0);
+                                dc.DrawText(formattedText, new WpfPoint(origX + 1.0, textY));
+                            }
                         }
                     }
+                }
+                finally
+                {
+                    if (bmpData != null)
+                        _currentBitmap.UnlockBits(bmpData);
                 }
 
                 var rtb = new RenderTargetBitmap(origW, origH, 96, 96, PixelFormats.Pbgra32);
@@ -1185,7 +1340,7 @@ namespace Lingo
             try
             {
                 WpfClipboard.SetImage(rtb);
-                AnimateCheckmark(CopyImageIcon, CopyImageScale, PackIconKind.ImageOutline);
+                AnimateCheckmark(CopyImageIcon, CopyImageScale, AppIconKind.ImageOutline);
             }
             catch (Exception ex)
             {
@@ -1221,7 +1376,7 @@ namespace Lingo
                     using var fs = new FileStream(sfd.FileName, FileMode.Create, FileAccess.Write);
                     encoder.Save(fs);
 
-                    AnimateCheckmark(SaveImageIcon, SaveImageScale, PackIconKind.ContentSaveOutline);
+                    AnimateCheckmark(SaveImageIcon, SaveImageScale, AppIconKind.ContentSaveOutline);
                 }
             }
             catch (Exception ex)
@@ -1230,10 +1385,10 @@ namespace Lingo
             }
         }
 
-        private void AnimateCheckmark(PackIcon icon, ScaleTransform scale, PackIconKind originalKind = PackIconKind.ContentCopy)
+        private void AnimateCheckmark(AppIcon icon, ScaleTransform scale, AppIconKind originalKind = AppIconKind.ContentCopy)
         {
-            icon.Kind = PackIconKind.Check;
-            icon.Foreground = new SolidColorBrush(WpfColor.FromRgb(52, 211, 153)); // Emerald green
+            icon.Kind = AppIconKind.Check;
+            icon.Foreground = EmeraldBrush;
 
             var scalePop = new DoubleAnimation
             {
@@ -1245,16 +1400,18 @@ namespace Lingo
             scale.BeginAnimation(ScaleTransform.ScaleXProperty, scalePop);
             scale.BeginAnimation(ScaleTransform.ScaleYProperty, scalePop);
 
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1300) };
-            timer.Tick += (s, ev) =>
+            _checkmarkTimer?.Stop();
+            _checkmarkTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1300) };
+            _checkmarkTimer.Tick += (s, ev) =>
             {
-                timer.Stop();
+                _checkmarkTimer?.Stop();
+                _checkmarkTimer = null;
                 var fadeBack = new DoubleAnimation(0.2, 1.0, TimeSpan.FromMilliseconds(160));
                 icon.BeginAnimation(OpacityProperty, fadeBack);
                 icon.Kind = originalKind;
                 icon.Foreground = (System.Windows.Media.Brush)FindResource("TextPrimary");
             };
-            timer.Start();
+            _checkmarkTimer.Start();
         }
 
         private async void NewSnip_Click(object sender, RoutedEventArgs e)
@@ -1275,7 +1432,14 @@ namespace Lingo
                 {
                     using var captured = snipWindow.CapturedBitmap;
 
-                    // Open a brand new window from scratch with completely fresh layout & state
+                    // Release old window bitmaps before opening the new window to avoid 2x peak RAM
+                    _visualResult?.Dispose();
+                    _visualResult = null;
+                    _currentBitmap?.Dispose();
+                    _currentBitmap = null;
+                    MainImageDisplay.Source = null;
+                    OverlayCanvas.Children.Clear();
+
                     var newWin = new ImageTranslateWindow(captured)
                     {
                         Owner = Owner
@@ -1287,6 +1451,7 @@ namespace Lingo
                 }
                 else
                 {
+                    snipWindow.CapturedBitmap?.Dispose();
                     // User cancelled snip, restore this window
                     Show();
                     Activate();
@@ -1348,12 +1513,12 @@ namespace Lingo
             if (WindowState == WindowState.Maximized)
             {
                 WindowState = WindowState.Normal;
-                MaximizeIcon.Kind = MaterialDesignThemes.Wpf.PackIconKind.CropSquare;
+                MaximizeIcon.Kind = AppIconKind.CropSquare;
             }
             else
             {
                 WindowState = WindowState.Maximized;
-                MaximizeIcon.Kind = MaterialDesignThemes.Wpf.PackIconKind.WindowRestore;
+                MaximizeIcon.Kind = AppIconKind.WindowRestore;
             }
         }
 

@@ -62,6 +62,8 @@ namespace Lingo
                 ReleaseMouseCapture();
                 SelectionBorder.Visibility = Visibility.Collapsed;
             }
+            CapturedBitmap?.Dispose();
+            CapturedBitmap = null;
             DialogResult = false;
             Close();
         }
@@ -160,8 +162,7 @@ namespace Lingo
 
                         if (cropW > 6 && cropH > 6)
                         {
-                            using var cropped = _fullScreenCapture.Clone(new Rectangle(cropX, cropY, cropW, cropH), _fullScreenCapture.PixelFormat);
-                            CapturedBitmap = Services.ImageHelper.CloneBitmapDetached(cropped);
+                            CapturedBitmap = _fullScreenCapture.Clone(new Rectangle(cropX, cropY, cropW, cropH), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                             DialogResult = true;
                         }
                     }
@@ -182,6 +183,11 @@ namespace Lingo
             base.OnClosed(e);
             _fullScreenCapture?.Dispose();
             _fullScreenCapture = null;
+            if (DialogResult != true)
+            {
+                CapturedBitmap?.Dispose();
+                CapturedBitmap = null;
+            }
         }
     }
 }

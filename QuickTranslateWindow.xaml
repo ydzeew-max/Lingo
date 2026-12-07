@@ -1,7 +1,7 @@
-<Window x:Class="Lingo.QuickTranslateWindow"
+﻿<Window x:Class="Lingo.QuickTranslateWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+        xmlns:controls="clr-namespace:Lingo.Controls"
         Title="Lingo Quick Translate"
         Width="390"
         MinWidth="340"
@@ -27,7 +27,7 @@
 
     <Border Margin="12">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="26" ShadowDepth="5" Opacity="0.55" Color="#000000" />
+            <DropShadowEffect BlurRadius="26" ShadowDepth="5" Opacity="0.55" Color="#000000" RenderingBias="Performance" />
         </Border.Effect>
 
         <!-- Main Window Frame -->
@@ -81,7 +81,7 @@
                                     Style="{StaticResource SwapButtonStyle}"
                                     Click="SwapLanguages_Click"
                                     ToolTip="Поменять языки местами">
-                                <materialDesign:PackIcon Kind="SwapHorizontal" Width="15" Height="15" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                                <controls:AppIcon Kind="SwapHorizontal" Width="15" Height="15" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                             </Button>
 
                             <!-- Target Language Dropdown -->
@@ -101,7 +101,7 @@
                                 Width="28" Height="26"
                                 Click="Pin_Click"
                                 ToolTip="Закрепить окно (не закрывать при клике вне окна)">
-                            <materialDesign:PackIcon x:Name="PinIcon" Kind="PinOutline" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
+                            <controls:AppIcon x:Name="PinIcon" Kind="PinOutline" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- Close Button -->
@@ -110,7 +110,7 @@
                                 Margin="2,0,0,0"
                                 Click="Close_Click"
                                 ToolTip="Закрыть (Esc)">
-                            <materialDesign:PackIcon Kind="Close" Width="14" Height="14" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                            <controls:AppIcon Kind="Close" Width="14" Height="14" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -169,7 +169,7 @@
                                     ToolTip="Показать / скрыть исходный выделенный текст">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="Оригинал" Foreground="{StaticResource TextMuted}" FontSize="10.5" VerticalAlignment="Center"/>
-                                    <materialDesign:PackIcon x:Name="OriginalChevron" Kind="ChevronDown" Width="12" Height="12" Foreground="{StaticResource TextMuted}" Margin="2,0,0,0" VerticalAlignment="Center"/>
+                                    <controls:AppIcon x:Name="OriginalChevron" Kind="ChevronDown" Width="12" Height="12" Foreground="{StaticResource TextMuted}" Margin="2,0,0,0" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
                         </Grid>
@@ -201,16 +201,16 @@
                             <Grid>
                                 <!-- Loading Spinner -->
                                 <StackPanel x:Name="LoadingPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,8,0,8">
-                                    <materialDesign:PackIcon Kind="Sync"
+                                    <controls:AppIcon Kind="Sync"
                                                              Width="15" Height="15"
                                                              Foreground="{StaticResource AccentBrush}"
                                                              Margin="0,0,7,0"
                                                              VerticalAlignment="Center"
                                                              RenderTransformOrigin="0.5,0.5">
-                                        <materialDesign:PackIcon.RenderTransform>
+                                        <controls:AppIcon.RenderTransform>
                                             <RotateTransform x:Name="SpinnerRotate" Angle="0" />
-                                        </materialDesign:PackIcon.RenderTransform>
-                                    </materialDesign:PackIcon>
+                                        </controls:AppIcon.RenderTransform>
+                                    </controls:AppIcon>
                                     <TextBlock Text="Переводим..." Foreground="{StaticResource TextSecondary}" FontSize="13" VerticalAlignment="Center"/>
                                 </StackPanel>
 
@@ -261,7 +261,7 @@
                                 Click="Copy_Click"
                                 ToolTip="Скопировать перевод в буфер обмена (Ctrl + C)">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <materialDesign:PackIcon x:Name="CopyIcon" Kind="ContentCopy" Width="13" Height="13" Foreground="{StaticResource TextSecondary}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <controls:AppIcon x:Name="CopyIcon" Kind="ContentCopy" Width="13" Height="13" Foreground="{StaticResource TextSecondary}" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="CopyButtonText" Text="Копировать" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
@@ -275,7 +275,7 @@
                                 Click="Replace_Click"
                                 ToolTip="Вставить перевод вместо выделенного текста в активном окне (Enter)">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <materialDesign:PackIcon Kind="FindReplace" Width="14" Height="14" Foreground="{StaticResource AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <controls:AppIcon Kind="FindReplace" Width="14" Height="14" Foreground="{StaticResource AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                 <TextBlock Text="Заменить" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
@@ -289,7 +289,7 @@
                                 Width="28" Height="28"
                                 Click="Speak_Click"
                                 ToolTip="Озвучить текст">
-                            <materialDesign:PackIcon x:Name="SpeakIcon" Kind="VolumeHigh" Width="15" Height="15" Foreground="{StaticResource TextSecondary}" />
+                            <controls:AppIcon x:Name="SpeakIcon" Kind="VolumeHigh" Width="15" Height="15" Foreground="{StaticResource TextSecondary}" />
                         </Button>
 
                         <!-- Clear Text -->
@@ -299,7 +299,7 @@
                                 Margin="2,0,0,0"
                                 Click="Clear_Click"
                                 ToolTip="Очистить поле">
-                            <materialDesign:PackIcon Kind="EraserVariant" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" />
+                            <controls:AppIcon Kind="EraserVariant" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" />
                         </Button>
 
                         <!-- Open in Main Lingo Window -->
@@ -308,7 +308,7 @@
                                 Margin="2,0,0,0"
                                 Click="OpenInLingo_Click"
                                 ToolTip="Открыть в главном окне Lingo">
-                            <materialDesign:PackIcon Kind="OpenInNew" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" />
+                            <controls:AppIcon Kind="OpenInNew" Width="14" Height="14" Foreground="{StaticResource TextSecondary}" />
                         </Button>
                     </StackPanel>
                 </Grid>

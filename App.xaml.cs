@@ -16,6 +16,7 @@ namespace Lingo
 
         private static Mutex? _mutex;
         private static EventWaitHandle? _showEvent;
+        private static RegisteredWaitHandle? _showEventWaitHandle;
         private static CancellationTokenSource? _pipeCts;
         private static bool _isExiting;
 
@@ -148,15 +149,14 @@ namespace Lingo
 
         private static void StartEventListener()
         {
-            var listenerThread = new Thread(() =>
-            {
-                while (!_isExiting && _showEvent != null)
+            if (_showEvent == null) return;
+            _showEventWaitHandle = ThreadPool.RegisterWaitForSingleObject(
+                _showEvent,
+                (state, timedOut) =>
                 {
+                    if (_isExiting || timedOut) return;
                     try
                     {
-                        if (!_showEvent.WaitOne()) break;
-                        if (_isExiting) break;
-
                         Current?.Dispatcher?.Invoke(() =>
                         {
                             if (Current.MainWindow is MainWindow win)
@@ -165,13 +165,11 @@ namespace Lingo
                             }
                         });
                     }
-                    catch { break; }
-                }
-            })
-            {
-                IsBackground = true
-            };
-            listenerThread.Start();
+                    catch { }
+                },
+                null,
+                Timeout.Infinite,
+                executeOnlyOnce: false);
         }
 
         private static string GetLogPath()
@@ -229,7 +227,7 @@ namespace Lingo
         {
             try
             {
-                var detached = ImageHelper.LoadBitmapSafely(filePath);
+                using var detached = ImageHelper.LoadBitmapSafely(filePath);
                 if (detached != null)
                 {
                     Lingo.MainWindow.OpenImageTranslateWindow(detached);
@@ -248,6 +246,8 @@ namespace Lingo
             {
                 _pipeCts?.Cancel();
                 _pipeCts?.Dispose();
+                _showEventWaitHandle?.Unregister(null);
+                _showEventWaitHandle = null;
                 _showEvent?.Set();
                 _showEvent?.Dispose();
                 _mutex?.ReleaseMutex();

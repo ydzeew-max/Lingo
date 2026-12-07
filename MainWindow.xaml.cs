@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -12,7 +12,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Lingo.Models;
 using Lingo.Services;
-using MaterialDesignThemes.Wpf;
+using Lingo.Controls;
 using WpfApplication = System.Windows.Application;
 using WpfClipboard = System.Windows.Clipboard;
 using WpfComboBox = System.Windows.Controls.ComboBox;
@@ -46,16 +46,29 @@ namespace Lingo
             "Nederlands (Нидерландский)"
         };
 
+        private static readonly SolidColorBrush EmeraldBrush = CreateFrozenBrush(WpfColor.FromRgb(52, 211, 153));
+        private static readonly SolidColorBrush AccentBlueBrush = CreateFrozenBrush(WpfColor.FromRgb(96, 165, 250));
+        private static readonly SolidColorBrush VoiceRedBrush = CreateFrozenBrush(WpfColor.FromRgb(239, 68, 68));
+
+        private static SolidColorBrush CreateFrozenBrush(WpfColor color)
+        {
+            var b = new SolidColorBrush(color);
+            b.Freeze();
+            return b;
+        }
+
         private HotkeyService? _hotkeyService;
         private TrayService? _trayService;
         private CancellationTokenSource? _cts;
         private readonly DispatcherTimer _debounceTimer;
-        private readonly OcrService _ocrService = new();
         private readonly TextToSpeechService _tts = new();
         private readonly VoiceInputService _voiceInput = new();
         private bool _isInitializing = true;
         private double _currentRotation = 0;
         private QuickTranslateWindow? _quickTranslateWindow;
+        private DispatcherTimer? _copyStatusTimer;
+        private DispatcherTimer? _voiceStatusTimer;
+        private bool _isDisposed;
 
         public MainWindow()
         {
@@ -94,19 +107,72 @@ namespace Lingo
             }
         }
 
+        private void HideToTray()
+        {
+            Hide();
+            _debounceTimer.Stop();
+            _tts.ReleaseResources();
+            _voiceInput.ReleaseResources();
+            _cts?.Cancel();
+            MemoryOptimizer.TrimMemory();
+        }
+
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
             if (App.Settings.CurrentSettings.MinimizeToTrayOnClose)
             {
                 e.Cancel = true;
-                Hide();
-                MemoryOptimizer.TrimMemory();
+                HideToTray();
             }
             else
             {
-                _trayService?.Dispose();
+                CleanupResources();
                 base.OnClosing(e);
             }
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            base.OnClosed(e);
+            CleanupResources();
+        }
+
+        private void CleanupResources()
+        {
+            if (_isDisposed) return;
+            _isDisposed = true;
+
+            _debounceTimer.Stop();
+            _copyStatusTimer?.Stop();
+            _copyStatusTimer = null;
+            _voiceStatusTimer?.Stop();
+            _voiceStatusTimer = null;
+
+            _cts?.Cancel();
+            _cts?.Dispose();
+            _cts = null;
+
+            _tts.SpeechStarted -= Tts_SpeechStarted;
+            _tts.SpeechFinished -= Tts_SpeechFinished;
+            _tts.Dispose();
+
+            _voiceInput.TextRecognized -= VoiceInput_TextRecognized;
+            _voiceInput.Dispose();
+
+            if (_hotkeyService != null)
+            {
+                _hotkeyService.HotkeyPressed -= HotkeyService_HotkeyPressed;
+                _hotkeyService.SnipHotkeyPressed -= HotkeyService_SnipHotkeyPressed;
+                _hotkeyService.QuickHotkeyPressed -= HotkeyService_QuickHotkeyPressed;
+                _hotkeyService.Dispose();
+                _hotkeyService = null;
+            }
+
+            _quickTranslateWindow?.Close();
+            _quickTranslateWindow = null;
+
+            _trayService?.Dispose();
+            _trayService = null;
         }
 
         private void InitializeLanguageDropdowns()
@@ -168,6 +234,7 @@ namespace Lingo
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
             Topmost = App.Settings.CurrentSettings.AlwaysOnTop;
+            UpdatePlaceholderVisibility();
 
             if (App.IsStartingWithImage)
             {
@@ -222,20 +289,15 @@ namespace Lingo
 
         private void MainWindow_Unloaded(object sender, RoutedEventArgs e)
         {
-            _cts?.Cancel();
-            _cts?.Dispose();
-            _cts = null;
-            _voiceInput.Dispose();
-            _tts.Dispose();
-            _quickTranslateWindow?.Close();
-            _hotkeyService?.Dispose();
-            _trayService?.Dispose();
+            CleanupResources();
         }
 
         private void MainWindow_StateChanged(object? sender, EventArgs e)
         {
             if (WindowState == WindowState.Minimized)
             {
+                _tts.ReleaseResources();
+                _voiceInput.ReleaseResources();
                 MemoryOptimizer.TrimMemory();
             }
         }
@@ -285,6 +347,7 @@ namespace Lingo
                 Dispatcher.Invoke(() =>
                 {
                     _quickTranslateWindow = new QuickTranslateWindow(targetHwnd, cursorPt, selectedText);
+                    _quickTranslateWindow.Closed += (s, e) => _quickTranslateWindow = null;
                     _quickTranslateWindow.Show();
                     _quickTranslateWindow.Activate();
                 });
@@ -318,9 +381,13 @@ namespace Lingo
                     using var captured = snipWindow.CapturedBitmap;
                     OpenImageTranslateWindow(captured);
                 }
-                else if (wasVisible)
+                else
                 {
-                    ShowAndActivate();
+                    snipWindow.CapturedBitmap?.Dispose();
+                    if (wasVisible)
+                    {
+                        ShowAndActivate();
+                    }
                 }
             }
             catch (Exception ex)
@@ -335,8 +402,7 @@ namespace Lingo
             {
                 if (IsVisible && WindowState != WindowState.Minimized && IsActive)
                 {
-                    Hide();
-                    MemoryOptimizer.TrimMemory();
+                    HideToTray();
                 }
                 else
                 {
@@ -368,11 +434,6 @@ namespace Lingo
             string sourceLang = SourceLangCombo.SelectedItem as string ?? "English";
             string targetLang = TargetLangCombo.SelectedItem as string ?? "Русский";
             string textToTranslate = InputTextBox.Text;
-
-            // Save user language preferences
-            App.Settings.CurrentSettings.SourceLanguage = sourceLang;
-            App.Settings.CurrentSettings.TargetLanguage = targetLang;
-            App.Settings.Save(App.Settings.CurrentSettings);
 
             if (string.IsNullOrWhiteSpace(textToTranslate))
             {
@@ -417,8 +478,19 @@ namespace Lingo
             catch { }
         }
 
+        private void UpdatePlaceholderVisibility()
+        {
+            if (InputPlaceholder != null)
+            {
+                bool hasText = !string.IsNullOrEmpty(InputTextBox.Text);
+                bool hasFocus = InputTextBox.IsFocused;
+                InputPlaceholder.Visibility = (hasText || hasFocus) ? Visibility.Collapsed : Visibility.Visible;
+            }
+        }
+
         private void InputTextBox_TextChanged(object sender, TextChangedEventArgs e)
         {
+            UpdatePlaceholderVisibility();
             if (_isInitializing) return;
             _debounceTimer.Stop();
             _debounceTimer.Start();
@@ -426,6 +498,7 @@ namespace Lingo
 
         private void InputTextBox_GotFocus(object sender, RoutedEventArgs e)
         {
+            UpdatePlaceholderVisibility();
             var anim = new ColorAnimation
             {
                 To = WpfColor.FromRgb(96, 165, 250), // Subtle blue accent
@@ -438,6 +511,7 @@ namespace Lingo
 
         private void InputTextBox_LostFocus(object sender, RoutedEventArgs e)
         {
+            UpdatePlaceholderVisibility();
             var anim = new ColorAnimation
             {
                 To = WpfColor.FromRgb(51, 51, 51),
@@ -451,6 +525,18 @@ namespace Lingo
 
         private void Language_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!_isInitializing)
+            {
+                string sourceLang = SourceLangCombo.SelectedItem as string ?? "English";
+                string targetLang = TargetLangCombo.SelectedItem as string ?? "Русский";
+                if (!string.Equals(App.Settings.CurrentSettings.SourceLanguage, sourceLang, StringComparison.Ordinal) ||
+                    !string.Equals(App.Settings.CurrentSettings.TargetLanguage, targetLang, StringComparison.Ordinal))
+                {
+                    App.Settings.CurrentSettings.SourceLanguage = sourceLang;
+                    App.Settings.CurrentSettings.TargetLanguage = targetLang;
+                    App.Settings.Save(App.Settings.CurrentSettings, syncShellContextMenu: false);
+                }
+            }
             PerformTranslation();
         }
 
@@ -493,6 +579,9 @@ namespace Lingo
             }
 
             _isInitializing = false;
+            App.Settings.CurrentSettings.SourceLanguage = SourceLangCombo.SelectedItem as string ?? "English";
+            App.Settings.CurrentSettings.TargetLanguage = TargetLangCombo.SelectedItem as string ?? "Русский";
+            App.Settings.Save(App.Settings.CurrentSettings, syncShellContextMenu: false);
             PerformTranslation();
         }
 
@@ -529,6 +618,7 @@ namespace Lingo
             OfflineStatusBadge.Visibility = Visibility.Collapsed;
             OcrStatusBadge.Visibility = Visibility.Collapsed;
             InputTextBox.Focus();
+            UpdatePlaceholderVisibility();
         }
 
         private async void PhotoSnip_Click(object sender, RoutedEventArgs e)
@@ -536,9 +626,9 @@ namespace Lingo
             await TriggerScreenSnipAsync();
         }
 
-        private async void PasteImage_Click(object sender, RoutedEventArgs e)
+        private void PasteImage_Click(object sender, RoutedEventArgs e)
         {
-            await ProcessClipboardImageAsync();
+            ProcessClipboardImage();
         }
 
         private void OpenFile_Click(object sender, RoutedEventArgs e)
@@ -553,7 +643,7 @@ namespace Lingo
 
                 if (dialog.ShowDialog(this) == true)
                 {
-                    var bmp = ImageHelper.LoadBitmapSafely(dialog.FileName);
+                    using var bmp = ImageHelper.LoadBitmapSafely(dialog.FileName);
                     if (bmp != null)
                     {
                         OpenImageTranslateWindow(bmp);
@@ -588,7 +678,7 @@ namespace Lingo
                         string ext = System.IO.Path.GetExtension(file).ToLowerInvariant();
                         if (ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".tiff")
                         {
-                            var bmp = ImageHelper.LoadBitmapSafely(file);
+                            using var bmp = ImageHelper.LoadBitmapSafely(file);
                             if (bmp != null)
                             {
                                 OpenImageTranslateWindow(bmp);
@@ -604,19 +694,19 @@ namespace Lingo
             }
         }
 
-        private async void InputTextBox_PreviewKeyDown(object sender, WpfKeyEventArgs e)
+        private void InputTextBox_PreviewKeyDown(object sender, WpfKeyEventArgs e)
         {
             if (e.Key == Key.V && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
             {
                 if (System.Windows.Forms.Clipboard.ContainsImage())
                 {
                     e.Handled = true;
-                    await ProcessClipboardImageAsync();
+                    ProcessClipboardImage();
                 }
             }
         }
 
-        private async Task ProcessClipboardImageAsync()
+        private void ProcessClipboardImage()
         {
             try
             {
@@ -626,9 +716,8 @@ namespace Lingo
                     if (img != null)
                     {
                         using var rawBmp = new System.Drawing.Bitmap(img);
-                        var detached = ImageHelper.CloneBitmapDetached(rawBmp);
+                        using var detached = ImageHelper.CloneBitmapDetached(rawBmp);
                         OpenImageTranslateWindow(detached);
-                        await ProcessBitmapForOcrAsync(detached);
                     }
                 }
             }
@@ -659,107 +748,6 @@ namespace Lingo
             }
         }
 
-        private async Task ProcessBitmapForOcrAsync(System.Drawing.Bitmap bitmap)
-        {
-            if (bitmap == null) return;
-
-            OcrStatusBadge.Visibility = Visibility.Visible;
-            OcrStatusText.Text = "Распознавание...";
-
-            try
-            {
-                string sourceLang = SourceLangCombo.SelectedItem as string ?? "English";
-                string recognized = await Task.Run(async () =>
-                {
-                    return await _ocrService.RecognizeBitmapAsync(bitmap, sourceLang);
-                });
-
-                if (!string.IsNullOrWhiteSpace(recognized))
-                {
-                    InputTextBox.Text = recognized;
-                    OcrStatusText.Text = "Текст распознан";
-                    
-                    var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
-                    timer.Tick += (s, e) =>
-                    {
-                        timer.Stop();
-                        if (OcrStatusText.Text == "Текст распознан")
-                            OcrStatusBadge.Visibility = Visibility.Collapsed;
-                    };
-                    timer.Start();
-
-                    PerformTranslation();
-                }
-                else
-                {
-                    OcrStatusText.Text = "Текст не найден";
-                    var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-                    timer.Tick += (s, e) =>
-                    {
-                        timer.Stop();
-                        OcrStatusBadge.Visibility = Visibility.Collapsed;
-                    };
-                    timer.Start();
-                }
-            }
-            catch (Exception ex)
-            {
-                OcrStatusBadge.Visibility = Visibility.Collapsed;
-                System.Diagnostics.Debug.WriteLine($"OCR processing error: {ex.Message}");
-            }
-        }
-
-        private async Task ProcessFileForOcrAsync(string filePath)
-        {
-            if (string.IsNullOrWhiteSpace(filePath) || !System.IO.File.Exists(filePath))
-                return;
-
-            OcrStatusBadge.Visibility = Visibility.Visible;
-            OcrStatusText.Text = "Распознавание...";
-
-            try
-            {
-                string sourceLang = SourceLangCombo.SelectedItem as string ?? "English";
-                string recognized = await Task.Run(async () =>
-                {
-                    return await _ocrService.RecognizeImageFileAsync(filePath, sourceLang);
-                });
-
-                if (!string.IsNullOrWhiteSpace(recognized))
-                {
-                    InputTextBox.Text = recognized;
-                    OcrStatusText.Text = "Текст распознан";
-
-                    var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
-                    timer.Tick += (s, e) =>
-                    {
-                        timer.Stop();
-                        if (OcrStatusText.Text == "Текст распознан")
-                            OcrStatusBadge.Visibility = Visibility.Collapsed;
-                    };
-                    timer.Start();
-
-                    PerformTranslation();
-                }
-                else
-                {
-                    OcrStatusText.Text = "Текст не найден";
-                    var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-                    timer.Tick += (s, e) =>
-                    {
-                        timer.Stop();
-                        OcrStatusBadge.Visibility = Visibility.Collapsed;
-                    };
-                    timer.Start();
-                }
-            }
-            catch (Exception ex)
-            {
-                OcrStatusBadge.Visibility = Visibility.Collapsed;
-                System.Diagnostics.Debug.WriteLine($"File OCR error: {ex.Message}");
-            }
-        }
-
         private void CopyOutput_Click(object sender, RoutedEventArgs e)
         {
             if (!string.IsNullOrWhiteSpace(OutputTextBox.Text))
@@ -769,8 +757,8 @@ namespace Lingo
                     WpfClipboard.SetText(OutputTextBox.Text);
 
                     // Animated pop checkmark
-                    CopyIcon.Kind = PackIconKind.Check;
-                    CopyIcon.Foreground = new SolidColorBrush(WpfColor.FromRgb(52, 211, 153)); // Emerald green
+                    CopyIcon.Kind = AppIconKind.Check;
+                    CopyIcon.Foreground = EmeraldBrush;
 
                     var scalePop = new DoubleAnimation
                     {
@@ -782,16 +770,18 @@ namespace Lingo
                     CopyIconScale.BeginAnimation(ScaleTransform.ScaleXProperty, scalePop);
                     CopyIconScale.BeginAnimation(ScaleTransform.ScaleYProperty, scalePop);
 
-                    var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1300) };
-                    timer.Tick += (s, ev) =>
+                    _copyStatusTimer?.Stop();
+                    _copyStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1300) };
+                    _copyStatusTimer.Tick += (s, ev) =>
                     {
-                        timer.Stop();
+                        _copyStatusTimer?.Stop();
+                        _copyStatusTimer = null;
                         var fadeBack = new DoubleAnimation(0.2, 1.0, TimeSpan.FromMilliseconds(160));
                         CopyIcon.BeginAnimation(OpacityProperty, fadeBack);
-                        CopyIcon.Kind = PackIconKind.ContentCopy;
+                        CopyIcon.Kind = AppIconKind.ContentCopy;
                         CopyIcon.Foreground = (System.Windows.Media.Brush)FindResource("TextSecondary");
                     };
-                    timer.Start();
+                    _copyStatusTimer.Start();
                 }
                 catch { }
             }
@@ -803,14 +793,14 @@ namespace Lingo
             {
                 if (tag == "input")
                 {
-                    SpeakInputIcon.Kind = PackIconKind.StopCircleOutline;
-                    SpeakInputIcon.Foreground = new SolidColorBrush(WpfColor.FromRgb(96, 165, 250)); // Blue accent
+                    SpeakInputIcon.Kind = AppIconKind.StopCircleOutline;
+                    SpeakInputIcon.Foreground = AccentBlueBrush;
                     SpeakInputButton.ToolTip = "Остановить озвучку (клик)";
                 }
                 else if (tag == "output")
                 {
-                    SpeakOutputIcon.Kind = PackIconKind.StopCircleOutline;
-                    SpeakOutputIcon.Foreground = new SolidColorBrush(WpfColor.FromRgb(52, 211, 153)); // Emerald green
+                    SpeakOutputIcon.Kind = AppIconKind.StopCircleOutline;
+                    SpeakOutputIcon.Foreground = EmeraldBrush;
                     SpeakOutputButton.ToolTip = "Остановить озвучку (клик)";
                 }
             });
@@ -820,11 +810,11 @@ namespace Lingo
         {
             Dispatcher.Invoke(() =>
             {
-                SpeakInputIcon.Kind = PackIconKind.VolumeHigh;
+                SpeakInputIcon.Kind = AppIconKind.VolumeHigh;
                 SpeakInputIcon.Foreground = (System.Windows.Media.Brush)FindResource("TextSecondary");
                 SpeakInputButton.ToolTip = "Озвучить исходный текст (клик)";
 
-                SpeakOutputIcon.Kind = PackIconKind.VolumeHigh;
+                SpeakOutputIcon.Kind = AppIconKind.VolumeHigh;
                 SpeakOutputIcon.Foreground = (System.Windows.Media.Brush)FindResource("TextSecondary");
                 SpeakOutputButton.ToolTip = "Озвучить перевод (клик)";
             });
@@ -848,11 +838,6 @@ namespace Lingo
 
         private void VoiceInput_Click(object sender, RoutedEventArgs e)
         {
-            if (InputTextBox.Text.StartsWith("Выделите текст"))
-            {
-                InputTextBox.Text = string.Empty;
-            }
-
             _tts.Stop();
 
             InputTextBox.Focus();
@@ -861,17 +846,19 @@ namespace Lingo
             _voiceInput.TriggerVoiceInput();
 
             // Visual feedback: coral red pulse
-            VoiceInputIcon.Foreground = new SolidColorBrush(WpfColor.FromRgb(239, 68, 68));
+            VoiceInputIcon.Foreground = VoiceRedBrush;
             VoiceInputButton.ToolTip = "Голосовой ввод активен (говорите в микрофон, либо нажмите Win + H)";
 
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
-            timer.Tick += (s, ev) =>
+            _voiceStatusTimer?.Stop();
+            _voiceStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
+            _voiceStatusTimer.Tick += (s, ev) =>
             {
-                timer.Stop();
+                _voiceStatusTimer?.Stop();
+                _voiceStatusTimer = null;
                 VoiceInputIcon.Foreground = (System.Windows.Media.Brush)FindResource("TextSecondary");
                 VoiceInputButton.ToolTip = "Голосовой ввод (клик)";
             };
-            timer.Start();
+            _voiceStatusTimer.Start();
         }
 
         private void VoiceInput_TextRecognized(object? sender, string text)
@@ -879,7 +866,7 @@ namespace Lingo
             Dispatcher.Invoke(() =>
             {
                 if (string.IsNullOrWhiteSpace(text)) return;
-                if (string.IsNullOrWhiteSpace(InputTextBox.Text) || InputTextBox.Text.StartsWith("Выделите текст"))
+                if (string.IsNullOrWhiteSpace(InputTextBox.Text))
                 {
                     InputTextBox.Text = text;
                 }
@@ -895,19 +882,17 @@ namespace Lingo
         private void Minimize_Click(object sender, RoutedEventArgs e)
         {
             WindowState = WindowState.Minimized;
-            MemoryOptimizer.TrimMemory();
         }
 
         private void Close_Click(object sender, RoutedEventArgs e)
         {
             if (App.Settings.CurrentSettings.MinimizeToTrayOnClose)
             {
-                Hide();
-                MemoryOptimizer.TrimMemory();
+                HideToTray();
             }
             else
             {
-                _trayService?.Dispose();
+                CleanupResources();
                 WpfApplication.Current.Shutdown();
             }
         }

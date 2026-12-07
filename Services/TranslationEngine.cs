@@ -88,7 +88,7 @@ namespace Lingo.Services
 
         public async Task<TranslationResult> TranslateDetailedAsync(string text, string sourceLang, string targetLang, string? apiProvider = null, CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrWhiteSpace(text))
+            if (cancellationToken.IsCancellationRequested || string.IsNullOrWhiteSpace(text))
                 return new TranslationResult();
 
             string srcCode = GetLangCode(sourceLang);
@@ -303,19 +303,26 @@ namespace Lingo.Services
             if (string.IsNullOrWhiteSpace(name))
                 return "en";
 
-            int idx = name.IndexOf(" [");
-            if (idx > 0)
-                name = name.Substring(0, idx);
+            string trimmed = name.Trim();
+            if (trimmed.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                return "auto";
 
-            idx = name.IndexOf(" (");
+            if (trimmed.Length <= 3 && LanguageDetector.IsSupportedCode(trimmed))
+                return trimmed.ToLowerInvariant();
+
+            int idx = trimmed.IndexOf(" [");
+            if (idx > 0)
+                trimmed = trimmed.Substring(0, idx);
+
+            idx = trimmed.IndexOf(" (");
             if (idx > 0)
             {
-                string shortName = name.Substring(0, idx).Trim();
+                string shortName = trimmed.Substring(0, idx).Trim();
                 if (LangCodeMap.TryGetValue(shortName, out var shortCode))
                     return shortCode;
             }
 
-            if (LangCodeMap.TryGetValue(name.Trim(), out var code))
+            if (LangCodeMap.TryGetValue(trimmed, out var code))
                 return code;
 
             return "en";

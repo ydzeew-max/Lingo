@@ -66,8 +66,10 @@ namespace Lingo.Services
             if (_notifyIcon != null)
             {
                 _notifyIcon.Visible = false;
+                var icon = _notifyIcon.Icon;
                 _notifyIcon.Dispose();
                 _notifyIcon = null;
+                try { icon?.Dispose(); } catch { }
             }
         }
     }

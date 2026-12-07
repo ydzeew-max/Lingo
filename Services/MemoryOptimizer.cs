@@ -13,8 +13,9 @@ namespace Lingo.Services
         {
             try
             {
-                // 1. Release static offline dictionary cache and fuzzy typo buckets
+                // 1. Release static offline dictionary cache and native WinRT OCR engine cache
                 OfflineDictionaryService.ClearCache();
+                OcrService.ClearEngineCache();
 
                 // 2. Full GC collection including LOH compaction
                 GC.Collect(2, GCCollectionMode.Aggressive, true, true);

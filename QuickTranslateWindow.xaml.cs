@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -9,7 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Lingo.Services;
-using MaterialDesignThemes.Wpf;
+using Lingo.Controls;
 using WpfClipboard = System.Windows.Clipboard;
 using WpfColor = System.Windows.Media.Color;
 using WpfApplication = System.Windows.Application;
@@ -41,6 +41,15 @@ namespace Lingo
             "Nederlands (Нидерландский)"
         };
 
+        private static readonly SolidColorBrush EmeraldBrush = CreateFrozenBrush(WpfColor.FromRgb(52, 211, 153));
+
+        private static SolidColorBrush CreateFrozenBrush(WpfColor color)
+        {
+            var b = new SolidColorBrush(color);
+            b.Freeze();
+            return b;
+        }
+
         private readonly IntPtr _targetHwnd;
         private readonly SelectionHelper.POINT _cursorPt;
         private string _originalText;
@@ -54,6 +63,7 @@ namespace Lingo
         private DateTime _shownTime;
         private CancellationTokenSource? _cts;
         private TextToSpeechService? _tts;
+        private DispatcherTimer? _copyTimer;
 
         public QuickTranslateWindow(IntPtr targetHwnd, SelectionHelper.POINT cursorPt, string selectedText)
         {
@@ -91,11 +101,31 @@ namespace Lingo
             InitializeLanguagesAndTranslate();
         }
 
-        private void QuickTranslateWindow_Unloaded(object sender, RoutedEventArgs e)
+        protected override void OnClosed(EventArgs e)
         {
+            base.OnClosed(e);
+            _isClosing = true;
+            StopSpinnerAnimation();
+            _copyTimer?.Stop();
+            _copyTimer = null;
             _cts?.Cancel();
             _cts?.Dispose();
+            _cts = null;
             _tts?.Dispose();
+            _tts = null;
+        }
+
+        private void QuickTranslateWindow_Unloaded(object sender, RoutedEventArgs e)
+        {
+            _isClosing = true;
+            StopSpinnerAnimation();
+            _copyTimer?.Stop();
+            _copyTimer = null;
+            _cts?.Cancel();
+            _cts?.Dispose();
+            _cts = null;
+            _tts?.Dispose();
+            _tts = null;
         }
 
         private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -222,8 +252,18 @@ namespace Lingo
 
             _isManualInputMode = false;
 
-            // Smart auto-detection: Cyrillic -> English, otherwise -> Russian
-            if (HasCyrillic(_originalText))
+            // Smart auto-detection with a lightweight, dependency-free detector.
+            // Reliable results use the detected language; ambiguous short strings
+            // keep the previous controlled Russian/English fallback.
+            var detection = LanguageDetector.Analyze(_originalText);
+            if (detection.IsReliable && LanguageDetector.IsSupportedCode(detection.Code))
+            {
+                _sourceLang = LanguageDetector.GetDisplayName(detection.Code);
+                _targetLang = detection.Code.Equals("ru", StringComparison.OrdinalIgnoreCase)
+                    ? "English"
+                    : "Русский";
+            }
+            else if (HasCyrillic(_originalText))
             {
                 _sourceLang = "Русский";
                 _targetLang = "English";
@@ -404,12 +444,12 @@ namespace Lingo
             if (OriginalBorder.Visibility == Visibility.Visible)
             {
                 OriginalBorder.Visibility = Visibility.Collapsed;
-                OriginalChevron.Kind = PackIconKind.ChevronDown;
+                OriginalChevron.Kind = AppIconKind.ChevronDown;
             }
             else
             {
                 OriginalBorder.Visibility = Visibility.Visible;
-                OriginalChevron.Kind = PackIconKind.ChevronUp;
+                OriginalChevron.Kind = AppIconKind.ChevronUp;
             }
             ApplySmartPositioning();
         }
@@ -456,13 +496,13 @@ namespace Lingo
 
             if (_isPinned)
             {
-                PinIcon.Kind = PackIconKind.Pin;
+                PinIcon.Kind = AppIconKind.Pin;
                 PinIcon.Foreground = (WpfBrush)FindResource("AccentBrush");
                 PinButton.ToolTip = "Открепить окно (сейчас закреплено)";
             }
             else
             {
-                PinIcon.Kind = PackIconKind.PinOutline;
+                PinIcon.Kind = AppIconKind.PinOutline;
                 PinIcon.Foreground = (WpfBrush)FindResource("TextSecondary");
                 PinButton.ToolTip = "Закрепить окно (не закрывать при клике вне окна)";
             }
@@ -476,22 +516,23 @@ namespace Lingo
             {
                 WpfClipboard.SetText(TranslationTextBox.Text);
 
-                var emerald = new SolidColorBrush(WpfColor.FromRgb(52, 211, 153));
-                CopyIcon.Kind = PackIconKind.Check;
-                CopyIcon.Foreground = emerald;
+                CopyIcon.Kind = AppIconKind.Check;
+                CopyIcon.Foreground = EmeraldBrush;
                 CopyButtonText.Text = "Скопировано";
-                CopyButtonText.Foreground = emerald;
+                CopyButtonText.Foreground = EmeraldBrush;
 
-                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1300) };
-                timer.Tick += (s, ev) =>
+                _copyTimer?.Stop();
+                _copyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1300) };
+                _copyTimer.Tick += (s, ev) =>
                 {
-                    timer.Stop();
-                    CopyIcon.Kind = PackIconKind.ContentCopy;
+                    _copyTimer?.Stop();
+                    _copyTimer = null;
+                    CopyIcon.Kind = AppIconKind.ContentCopy;
                     CopyIcon.Foreground = (WpfBrush)FindResource("TextSecondary");
                     CopyButtonText.Text = "Копировать";
                     CopyButtonText.Foreground = (WpfBrush)FindResource("TextPrimary");
                 };
-                timer.Start();
+                _copyTimer.Start();
             }
             catch { }
         }
@@ -621,6 +662,9 @@ namespace Lingo
 
             try
             {
+                StopSpinnerAnimation();
+                _copyTimer?.Stop();
+                _copyTimer = null;
                 _tts?.Stop();
                 Close();
             }

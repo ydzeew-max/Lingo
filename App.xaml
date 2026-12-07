@@ -1,31 +1,32 @@
 <Application x:Class="Lingo.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
         <ResourceDictionary>
             <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
 
-            <!-- Windows 11 Fluent Dark Mica / Acrylic Palette -->
-            <SolidColorBrush x:Key="WindowBg" Color="#EB202020" />
-            <SolidColorBrush x:Key="WindowBorder" Color="#26FFFFFF" />
-            <SolidColorBrush x:Key="CardBg" Color="#992B2B2B" />
-            <SolidColorBrush x:Key="CardBorder" Color="#18FFFFFF" />
-            <SolidColorBrush x:Key="CardBorderHover" Color="#30FFFFFF" />
-            <SolidColorBrush x:Key="PillBg" Color="#55242424" />
-            <SolidColorBrush x:Key="PillBorder" Color="#1FFFFFFF" />
+            <!-- Windows 11 Fluent Dark Mica / Acrylic Palette (Frozen for minimal WPF memory overhead) -->
+            <SolidColorBrush x:Key="WindowBg" Color="#EB202020" po:Freeze="True" />
+            <SolidColorBrush x:Key="WindowBorder" Color="#26FFFFFF" po:Freeze="True" />
+            <SolidColorBrush x:Key="CardBg" Color="#992B2B2B" po:Freeze="True" />
+            <SolidColorBrush x:Key="CardBorder" Color="#18FFFFFF" po:Freeze="True" />
+            <SolidColorBrush x:Key="CardBorderHover" Color="#30FFFFFF" po:Freeze="True" />
+            <SolidColorBrush x:Key="PillBg" Color="#55242424" po:Freeze="True" />
+            <SolidColorBrush x:Key="PillBorder" Color="#1FFFFFFF" po:Freeze="True" />
             
             <!-- Interactive & Hover States -->
-            <SolidColorBrush x:Key="HoverBg" Color="#15FFFFFF" />
-            <SolidColorBrush x:Key="PressBg" Color="#0AFFFFFF" />
-            <SolidColorBrush x:Key="TextPrimary" Color="#FFFFFF" />
-            <SolidColorBrush x:Key="TextSecondary" Color="#D0D0D0" />
-            <SolidColorBrush x:Key="TextMuted" Color="#888888" />
-            <SolidColorBrush x:Key="AccentBrush" Color="#60CDFF" />
-            <SolidColorBrush x:Key="AccentHover" Color="#78D5FF" />
-            <SolidColorBrush x:Key="AccentSelectedBg" Color="#1D3E53" />
-            <SolidColorBrush x:Key="ScrollThumbBg" Color="#38FFFFFF" />
-            <SolidColorBrush x:Key="ScrollThumbHover" Color="#55FFFFFF" />
+            <SolidColorBrush x:Key="HoverBg" Color="#15FFFFFF" po:Freeze="True" />
+            <SolidColorBrush x:Key="PressBg" Color="#0AFFFFFF" po:Freeze="True" />
+            <SolidColorBrush x:Key="TextPrimary" Color="#FFFFFF" po:Freeze="True" />
+            <SolidColorBrush x:Key="TextSecondary" Color="#D0D0D0" po:Freeze="True" />
+            <SolidColorBrush x:Key="TextMuted" Color="#888888" po:Freeze="True" />
+            <SolidColorBrush x:Key="AccentBrush" Color="#60CDFF" po:Freeze="True" />
+            <SolidColorBrush x:Key="AccentHover" Color="#78D5FF" po:Freeze="True" />
+            <SolidColorBrush x:Key="AccentSelectedBg" Color="#1D3E53" po:Freeze="True" />
+            <SolidColorBrush x:Key="ScrollThumbBg" Color="#5AFFFFFF" po:Freeze="True" />
+            <SolidColorBrush x:Key="ScrollThumbHover" Color="#85FFFFFF" po:Freeze="True" />
 
             <!-- Main Font -->
             <FontFamily x:Key="MainFont">Segoe UI Variable, Segoe UI, Inter, System-UI, sans-serif</FontFamily>
@@ -39,14 +40,14 @@
                         <ControlTemplate TargetType="Thumb">
                             <Border x:Name="thumbBorder"
                                     Background="{StaticResource ScrollThumbBg}"
-                                    CornerRadius="3"
-                                    Margin="2" />
+                                    CornerRadius="4"
+                                    Margin="1,2" />
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="thumbBorder" Property="Background" Value="{StaticResource ScrollThumbHover}" />
                                 </Trigger>
                                 <Trigger Property="IsDragging" Value="True">
-                                    <Setter TargetName="thumbBorder" Property="Background" Value="{StaticResource AccentHover}" />
+                                    <Setter TargetName="thumbBorder" Property="Background" Value="{StaticResource AccentBrush}" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -57,21 +58,38 @@
             <Style TargetType="ScrollBar">
                 <Setter Property="Stylus.IsPressAndHoldEnabled" Value="False" />
                 <Setter Property="Stylus.IsFlicksEnabled" Value="False" />
-                <Setter Property="Width" Value="8" />
-                <Setter Property="Height" Value="8" />
+                <Setter Property="Width" Value="10" />
+                <Setter Property="MinWidth" Value="10" />
+                <Setter Property="Height" Value="Auto" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ScrollBar">
-                            <Grid x:Name="Bg" SnapsToDevicePixels="True" Background="Transparent">
+                            <Border x:Name="Bg" SnapsToDevicePixels="True" Background="Transparent" CornerRadius="4">
                                 <Track x:Name="PART_Track" IsDirectionReversed="True">
                                     <Track.Thumb>
                                         <Thumb Style="{StaticResource ScrollBarThumbStyle}" />
                                     </Track.Thumb>
                                 </Track>
-                            </Grid>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="Orientation" Value="Horizontal">
+                                    <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bg" Property="Background" Value="#10FFFFFF" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
+                <Style.Triggers>
+                    <Trigger Property="Orientation" Value="Horizontal">
+                        <Setter Property="Width" Value="Auto" />
+                        <Setter Property="MinWidth" Value="0" />
+                        <Setter Property="Height" Value="10" />
+                        <Setter Property="MinHeight" Value="10" />
+                    </Trigger>
+                </Style.Triggers>
             </Style>
 
             <!-- ================= ULTRA SMOOTH WINDOWS 11 TOGGLE SWITCH ================= -->

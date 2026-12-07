@@ -11,102 +11,35 @@ namespace Lingo.Services
 {
     public static class OcrTextFixer
     {
-        private static readonly HashSet<string> DictionaryWords = new(StringComparer.OrdinalIgnoreCase);
         private static bool _isDictionaryLoaded = false;
-        private static readonly object LockObj = new();
+        public static bool IsDictionaryLoaded => _isDictionaryLoaded;
+
+        // Model numbers, versions, abbreviations and numeric designations must survive OCR cleanup.
+        // Examples: mp3, 3D, 5G, x86, h264, A4, B2B, 4K, 2FA.
+        private static readonly Regex IdentifierSuffix = new(
+            @"^[A-Za-z]{1,8}\d{1,6}$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly Regex IdentifierPrefix = new(
+            @"^\d{1,6}[A-Za-z]{1,8}$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly Regex IdentifierInfix = new(
+            @"^[A-Za-z]{1,8}\d{1,2}[A-Za-z]{1,8}$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private static readonly Regex WhitespaceRegex = new(@"[ \t]+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly Regex TokenizerRegex = new(@"[A-Za-z0-9_\.]+|[^A-Za-z0-9_\.\s]+|\s+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly Regex AlphanumericRegex = new(@"[A-Za-z0-9]", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly Regex VersionRegex = new(@"^[vV]?\d+(\.\d+)+$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         static OcrTextFixer()
         {
-            EnsureDictionaryLoaded();
+            // Pure lazy loading: dictionary words are verified on-demand via OfflineDictionaryService.
         }
 
         public static void EnsureDictionaryLoaded()
         {
-            if (_isDictionaryLoaded) return;
-
-            lock (LockObj)
-            {
-                if (_isDictionaryLoaded) return;
-
-                try
-                {
-                    // 1. Load from embedded project resources
-                    var asm = typeof(OcrTextFixer).Assembly;
-                    foreach (var resourceName in asm.GetManifestResourceNames())
-                    {
-                        if (resourceName.Contains(".Dictionaries.", StringComparison.OrdinalIgnoreCase) &&
-                            resourceName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-                        {
-                            try
-                            {
-                                using var stream = asm.GetManifestResourceStream(resourceName);
-                                if (stream != null)
-                                {
-                                    var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(stream);
-                                    if (dict != null)
-                                    {
-                                        foreach (var key in dict.Keys)
-                                        {
-                                            if (!string.IsNullOrWhiteSpace(key) && !key.Contains(' '))
-                                            {
-                                                DictionaryWords.Add(key.Trim());
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            catch { }
-                        }
-                    }
-
-                    // 2. Load from project file system directories
-                    var dirs = GetDictionaryDirectories();
-                    foreach (var dir in dirs)
-                    {
-                        if (!Directory.Exists(dir)) continue;
-
-                        var files = Directory.GetFiles(dir, "*.json");
-                        foreach (var file in files)
-                        {
-                            try
-                            {
-                                using var stream = File.OpenRead(file);
-                                var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(stream);
-                                if (dict != null)
-                                {
-                                    foreach (var key in dict.Keys)
-                                    {
-                                        if (!string.IsNullOrWhiteSpace(key) && !key.Contains(' '))
-                                        {
-                                            DictionaryWords.Add(key.Trim());
-                                        }
-                                    }
-                                }
-                            }
-                            catch { }
-                        }
-                    }
-                }
-                catch { }
-
-                _isDictionaryLoaded = true;
-            }
-        }
-
-        private static List<string> GetDictionaryDirectories()
-        {
-            var list = new List<string>();
-
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            string appDictDir = Path.Combine(baseDir, "Dictionaries");
-            if (Directory.Exists(appDictDir)) list.Add(appDictDir);
-            if (Directory.Exists(baseDir) && !list.Contains(baseDir)) list.Add(baseDir);
-
-            string curDir = Directory.GetCurrentDirectory();
-            string curDictDir = Path.Combine(curDir, "Dictionaries");
-            if (Directory.Exists(curDictDir)) list.Add(curDictDir);
-
-            return list;
+            // Backward-compatible hook: dictionary words are loaded on-demand per language pair.
+            _isDictionaryLoaded = true;
         }
 
         public static string FixOcrText(string? input)
@@ -115,7 +48,7 @@ namespace Lingo.Services
                 return string.Empty;
 
             // 1. Whitespace cleaning: trim and collapse multiple spaces/tabs into a single space
-            string cleaned = Regex.Replace(input.Trim(), @"[ \t]+", " ");
+            string cleaned = WhitespaceRegex.Replace(input.Trim(), " ");
 
             // 2. Cyrillic check: if string contains Cyrillic letters, do NOT modify
             if (ContainsCyrillic(cleaned))
@@ -126,15 +59,15 @@ namespace Lingo.Services
                 return cleaned;
 
             // 4. Tokenize by words/alphanumeric, whitespace, and punctuation
-            var tokens = Regex.Matches(cleaned, @"[A-Za-z0-9_\.]+|[^A-Za-z0-9_\.\s]+|\s+");
-            var sb = new StringBuilder();
+            var tokens = TokenizerRegex.Matches(cleaned);
+            var sb = new StringBuilder(cleaned.Length);
 
             foreach (Match tokenMatch in tokens)
             {
                 string token = tokenMatch.Value;
 
                 // Pass through whitespace or pure punctuation
-                if (string.IsNullOrWhiteSpace(token) || !Regex.IsMatch(token, @"[A-Za-z0-9]"))
+                if (string.IsNullOrWhiteSpace(token) || !AlphanumericRegex.IsMatch(token))
                 {
                     sb.Append(token);
                     continue;
@@ -184,7 +117,7 @@ namespace Lingo.Services
 
         private static bool IsVersionToken(string token)
         {
-            return Regex.IsMatch(token, @"^[vV]?\d+(\.\d+)+$");
+            return VersionRegex.IsMatch(token);
         }
 
         private static bool IsPureDigits(string token)
@@ -259,7 +192,32 @@ namespace Lingo.Services
                 }
             }
 
-            return new string(chars);
+            string fixedToken = new string(chars);
+            if (string.Equals(fixedToken, token, StringComparison.Ordinal))
+                return token;
+
+            // Short alphanumeric tokens are almost always model numbers or abbreviations
+            // (mp3, 3D, 5G, x86, A4, B2B, 4K, 2FA). Do not rewrite them heuristically.
+            if (token.Length <= 3 && token.Any(char.IsDigit))
+                return token;
+
+            // If the corrected form is a real dictionary word, this is a genuine OCR
+            // error (he11o -> hello, w0rld -> world, 5peak -> Speak).
+            if (OfflineDictionaryService.IsKnownWord(fixedToken))
+                return fixedToken;
+
+            // Longer alphanumeric identifiers (h264, covid19) are preserved.
+            if (LooksLikeAlphanumericIdentifier(token))
+                return token;
+
+            return fixedToken;
+        }
+
+        private static bool LooksLikeAlphanumericIdentifier(string token)
+        {
+            return IdentifierSuffix.IsMatch(token) ||
+                   IdentifierPrefix.IsMatch(token) ||
+                   IdentifierInfix.IsMatch(token);
         }
     }
 }

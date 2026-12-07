@@ -28,31 +28,42 @@ namespace Lingo
 
         public void ShowAtCursor(System.Drawing.Point cursor)
         {
+            var helper = new System.Windows.Interop.WindowInteropHelper(this);
+            helper.EnsureHandle();
+
             var screen = Screen.FromPoint(cursor);
             var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
             double dpiX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
             double dpiY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
 
-            double menuWidth = Width > 0 ? Width : 190;
-            double menuHeight = 155;
+            Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            double menuWidth = DesiredSize.Width > 0 ? DesiredSize.Width : 180;
+            double menuHeight = DesiredSize.Height > 0 ? DesiredSize.Height : 175;
 
-            double targetLeft = (cursor.X / dpiX) - (menuWidth / 2);
-            double targetTop = (cursor.Y / dpiY) - menuHeight - 8;
+            double curXDip = cursor.X / dpiX;
+            double curYDip = cursor.Y / dpiY;
 
             double workLeft = screen.WorkingArea.Left / dpiX;
             double workTop = screen.WorkingArea.Top / dpiY;
             double workRight = screen.WorkingArea.Right / dpiX;
             double workBottom = screen.WorkingArea.Bottom / dpiY;
 
-            if (targetLeft + menuWidth > workRight)
-                targetLeft = workRight - menuWidth - 8;
-            if (targetLeft < workLeft)
-                targetLeft = workLeft + 8;
+            double targetLeft = curXDip - (menuWidth / 2);
+            double targetTop = curYDip - menuHeight - 4;
 
-            if (targetTop < workTop)
-                targetTop = (cursor.Y / dpiY) + 8;
-            if (targetTop + menuHeight > workBottom)
-                targetTop = workBottom - menuHeight - 8;
+            // Clamp horizontal position within working area
+            if (targetLeft + menuWidth > workRight - 4)
+                targetLeft = workRight - menuWidth - 4;
+            if (targetLeft < workLeft + 4)
+                targetLeft = workLeft + 4;
+
+            // If taskbar is at top or menu goes above screen, place below cursor
+            if (targetTop < workTop + 4)
+                targetTop = curYDip + 4;
+
+            // Ensure menu never overlaps bottom taskbar
+            if (targetTop + menuHeight > workBottom - 4)
+                targetTop = workBottom - menuHeight - 4;
 
             Left = targetLeft;
             Top = targetTop;
@@ -71,12 +82,6 @@ namespace Lingo
         {
             CloseMenu();
             _onOpen.Invoke();
-        }
-
-        private void QuickTranslate_Click(object sender, RoutedEventArgs e)
-        {
-            CloseMenu();
-            _onQuickTranslate?.Invoke();
         }
 
         private void Snip_Click(object sender, RoutedEventArgs e)

@@ -1,7 +1,7 @@
-<Window x:Class="Lingo.MainWindow"
+﻿<Window x:Class="Lingo.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+        xmlns:controls="clr-namespace:Lingo.Controls"
         Title="Lingo"
         Height="276" Width="490"
         MinHeight="250" MinWidth="420"
@@ -25,7 +25,7 @@
     <!-- Window Outer Drop Shadow Container (Windows 11 Elevation) -->
     <Border Margin="14">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="30" ShadowDepth="6" Opacity="0.45" Color="#000000" />
+            <DropShadowEffect BlurRadius="30" ShadowDepth="6" Opacity="0.45" Color="#000000" RenderingBias="Performance" />
         </Border.Effect>
 
         <!-- Main Dark Frame with Entrance Animation Transform -->
@@ -89,7 +89,7 @@
                                 Padding="8,3"
                                 Visibility="Collapsed">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <materialDesign:PackIcon Kind="WifiOff" Width="13" Height="13" Foreground="#F59E0B" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                <controls:AppIcon Kind="WifiOff" Width="13" Height="13" Foreground="#F59E0B" Margin="0,0,5,0" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="OfflineStatusText" Text="Офлайн-словарь" Foreground="#F59E0B" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Border>
@@ -103,7 +103,7 @@
                                 Padding="8,3"
                                 Visibility="Collapsed">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <materialDesign:PackIcon Kind="Image" Width="13" Height="13" Foreground="#60CDFF" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                <controls:AppIcon Kind="Image" Width="13" Height="13" Foreground="#60CDFF" Margin="0,0,5,0" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="OcrStatusText" Text="Распознавание..." Foreground="#60CDFF" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Border>
@@ -113,17 +113,17 @@
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
                         <!-- Settings Gear Button -->
                         <Button Style="{StaticResource TitleBarButtonStyle}" Click="OpenSettings_Click" ToolTip="Настройки">
-                            <materialDesign:PackIcon Kind="CogOutline" Width="17" Height="17" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                            <controls:AppIcon Kind="CogOutline" Width="17" Height="17" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- Minimize Button -->
                         <Button Style="{StaticResource TitleBarButtonStyle}" Click="Minimize_Click" ToolTip="Свернуть" Margin="4,0,0,0">
-                            <materialDesign:PackIcon Kind="Minus" Width="17" Height="17" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                            <controls:AppIcon Kind="Minus" Width="17" Height="17" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- Close Button -->
                         <Button Style="{StaticResource CloseButtonStyle}" Click="Close_Click" ToolTip="Закрыть" Margin="4,0,0,0">
-                            <materialDesign:PackIcon Kind="Close" Width="17" Height="17" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                            <controls:AppIcon Kind="Close" Width="17" Height="17" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -155,7 +155,7 @@
                                 Style="{StaticResource SwapButtonStyle}" 
                                 Click="SwapLanguages_Click" 
                                 ToolTip="Поменять языки местами">
-                            <materialDesign:PackIcon Kind="SwapHorizontal" Width="18" Height="18" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                            <controls:AppIcon Kind="SwapHorizontal" Width="18" Height="18" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                         </Button>
 
                         <!-- Target Language -->
@@ -183,6 +183,16 @@
                             CornerRadius="8" 
                             Padding="12">
                         <Grid>
+                            <!-- Watermark Placeholder TextBlock -->
+                            <TextBlock x:Name="InputPlaceholder"
+                                       Text="Выделите текст и нажмите [Ctrl + Alt + T]..."
+                                       Foreground="{StaticResource TextMuted}"
+                                       FontSize="13.5"
+                                       TextWrapping="Wrap"
+                                       IsHitTestVisible="False"
+                                       Margin="2,0,0,0"
+                                       Visibility="Visible" />
+
                             <TextBox x:Name="InputTextBox" 
                                      Background="Transparent" 
                                      Foreground="{StaticResource TextPrimary}" 
@@ -195,7 +205,7 @@
                                      PreviewKeyDown="InputTextBox_PreviewKeyDown"
                                      GotFocus="InputTextBox_GotFocus"
                                      LostFocus="InputTextBox_LostFocus"
-                                     Text="Выделите текст и нажмите [Ctrl + Alt + T]..." />
+                                     Text="" />
 
                             <!-- Bottom Quick Action Buttons (TTS, Photo Translation & Clear) -->
                             <StackPanel Orientation="Horizontal" 
@@ -208,7 +218,7 @@
                                         Margin="0,0,4,0"
                                         Click="VoiceInput_Click" 
                                         ToolTip="Голосовой ввод (клик)">
-                                    <materialDesign:PackIcon x:Name="VoiceInputIcon" Kind="Microphone" Width="15" Height="15" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                                    <controls:AppIcon x:Name="VoiceInputIcon" Kind="Microphone" Width="15" Height="15" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                                 </Button>
 
                                 <!-- Voice / TTS for Input Text -->
@@ -218,7 +228,7 @@
                                         Margin="0,0,4,0"
                                         Click="SpeakInput_Click" 
                                         ToolTip="Озвучить исходный текст (клик)">
-                                    <materialDesign:PackIcon x:Name="SpeakInputIcon" Kind="VolumeHigh" Width="15" Height="15" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                                    <controls:AppIcon x:Name="SpeakInputIcon" Kind="VolumeHigh" Width="15" Height="15" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                                 </Button>
 
                                 <!-- Photo / Screen Snip Translation Button -->
@@ -227,22 +237,22 @@
                                         Width="26" Height="26"
                                         Click="PhotoSnip_Click" 
                                         ToolTip="Перевести с фото / Снимок экрана [Ctrl + Alt + S] (ПКМ — меню)">
-                                    <materialDesign:PackIcon Kind="CameraOutline" Width="16" Height="16" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                                    <controls:AppIcon Kind="CameraOutline" Width="16" Height="16" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                                     <Button.ContextMenu>
                                         <ContextMenu Background="#FA262626" BorderBrush="#25FFFFFF" BorderThickness="1">
                                             <MenuItem Header="Сделать снимок экрана (Ctrl + Alt + S)" Click="PhotoSnip_Click">
                                                 <MenuItem.Icon>
-                                                    <materialDesign:PackIcon Kind="CameraOutline" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" />
+                                                    <controls:AppIcon Kind="CameraOutline" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" />
                                                 </MenuItem.Icon>
                                             </MenuItem>
                                             <MenuItem Header="Вставить фото из буфера" Click="PasteImage_Click">
                                                 <MenuItem.Icon>
-                                                    <materialDesign:PackIcon Kind="ContentPaste" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" />
+                                                    <controls:AppIcon Kind="ContentPaste" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" />
                                                 </MenuItem.Icon>
                                             </MenuItem>
                                             <MenuItem Header="Выбрать файл фото..." Click="OpenFile_Click">
                                                 <MenuItem.Icon>
-                                                    <materialDesign:PackIcon Kind="ImageOutline" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" />
+                                                    <controls:AppIcon Kind="ImageOutline" Width="16" Height="16" Foreground="{StaticResource TextPrimary}" />
                                                 </MenuItem.Icon>
                                             </MenuItem>
                                         </ContextMenu>
@@ -256,7 +266,7 @@
                                         Margin="4,0,0,0"
                                         Click="ClearInput_Click" 
                                         ToolTip="Очистить">
-                                    <materialDesign:PackIcon Kind="Close" Width="14" Height="14" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                                    <controls:AppIcon Kind="Close" Width="14" Height="14" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                                 </Button>
                             </StackPanel>
                         </Grid>
@@ -291,7 +301,7 @@
                                         Margin="0,0,4,0"
                                         Click="SpeakOutput_Click" 
                                         ToolTip="Озвучить перевод (клик)">
-                                    <materialDesign:PackIcon x:Name="SpeakOutputIcon" Kind="VolumeHigh" Width="15" Height="15" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
+                                    <controls:AppIcon x:Name="SpeakOutputIcon" Kind="VolumeHigh" Width="15" Height="15" Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" VerticalAlignment="Center"/>
                                 </Button>
 
                                 <!-- Quick Copy Button -->
@@ -300,14 +310,14 @@
                                         Width="26" Height="26"
                                         Click="CopyOutput_Click" 
                                         ToolTip="Копировать">
-                                    <materialDesign:PackIcon x:Name="CopyIcon" Kind="ContentCopy" Width="14" Height="14" 
+                                    <controls:AppIcon x:Name="CopyIcon" Kind="ContentCopy" Width="14" Height="14" 
                                                              Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" 
                                                              VerticalAlignment="Center"
                                                              RenderTransformOrigin="0.5,0.5">
-                                        <materialDesign:PackIcon.RenderTransform>
+                                        <controls:AppIcon.RenderTransform>
                                             <ScaleTransform x:Name="CopyIconScale" ScaleX="1.0" ScaleY="1.0" />
-                                        </materialDesign:PackIcon.RenderTransform>
-                                    </materialDesign:PackIcon>
+                                        </controls:AppIcon.RenderTransform>
+                                    </controls:AppIcon>
                                 </Button>
                             </StackPanel>
                         </Grid>

@@ -7,11 +7,20 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <Title>Lingo</Title>
-    <Version>1.3.1</Version>
-    <AssemblyVersion>1.3.1.0</AssemblyVersion>
-    <FileVersion>1.3.1.0</FileVersion>
+    <Product>Lingo</Product>
+    <Company>Ydzew</Company>
+    <Authors>Ydzew</Authors>
+    <Description>Desktop translator for Windows 10/11 with in-place OCR Photo Translation, Quick Translate and Offline Dictionaries.</Description>
+    <PackageProjectUrl>https://github.com/ydzeew-max/Lingo</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/ydzeew-max/Lingo.git</RepositoryUrl>
+    <AssemblyName>Lingo</AssemblyName>
+    <TargetName>Lingo</TargetName>
+    <Version>1.4.0</Version>
+    <AssemblyVersion>1.4.0.0</AssemblyVersion>
+    <FileVersion>1.4.0.0</FileVersion>
     <GarbageCollectionAdaptationMode>1</GarbageCollectionAdaptationMode>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <PublishSingleFile>true</PublishSingleFile>
@@ -19,25 +28,77 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <EnableCompressionInSingleFile Condition="'$(SelfContained)' == 'true'">true</EnableCompressionInSingleFile>
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="MaterialDesignThemes" Version="5.3.2" />
     <PackageReference Include="System.Speech" Version="10.0.12" />
   </ItemGroup>
 
   <ItemGroup>
     <Resource Include="icon.ico" />
-    <EmbeddedResource Include="Dictionaries\**" />
   </ItemGroup>
+
+  <UsingTask TaskName="CompressDictionaryFiles" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <InputFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <OutputDir ParameterType="System.String" Required="true" />
+      <CompressedFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.IO.Compression" />
+      <Using Namespace="Microsoft.Build.Framework" />
+      <Using Namespace="Microsoft.Build.Utilities" />
+      <Code Type="Fragment" Language="cs">
+        <![CDATA[
+        Directory.CreateDirectory(OutputDir);
+        var result = new List<ITaskItem>(InputFiles.Length);
+        foreach (var item in InputFiles)
+        {
+            string srcPath = item.ItemSpec;
+            string fileName = Path.GetFileName(srcPath);
+            string dstPath = Path.Combine(OutputDir, fileName + ".gz");
+            if (!File.Exists(dstPath) || File.GetLastWriteTimeUtc(srcPath) > File.GetLastWriteTimeUtc(dstPath))
+            {
+                using (var inStream = File.OpenRead(srcPath))
+                using (var outStream = File.Create(dstPath))
+                using (var gzip = new GZipStream(outStream, CompressionLevel.Optimal))
+                {
+                    inStream.CopyTo(gzip);
+                }
+            }
+            var outItem = new TaskItem(dstPath);
+            outItem.SetMetadata("LogicalName", "Lingo.Dictionaries." + fileName + ".gz");
+            result.Add(outItem);
+        }
+        CompressedFiles = result.ToArray();
+        ]]>
+      </Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="CompressDictionaries" BeforeTargets="AssignTargetPaths;PrepareResources">
+    <ItemGroup>
+      <_DictJsonFiles Include="Dictionaries\*.json" />
+    </ItemGroup>
+    <CompressDictionaryFiles InputFiles="@(_DictJsonFiles)" OutputDir="$(IntermediateOutputPath)CompressedDictionaries">
+      <Output TaskParameter="CompressedFiles" ItemName="EmbeddedResource" />
+    </CompressDictionaryFiles>
+  </Target>
 
   <ItemGroup>
     <Compile Remove="source code\**" />
     <Page Remove="source code\**" />
     <None Remove="source code\**" />
+    <Compile Remove="Tests\**" />
+    <None Remove="Tests\**" />
+    <Compile Remove="artifacts\**" />
+    <None Remove="artifacts\**" />
   </ItemGroup>
 
 </Project>
